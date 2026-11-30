@@ -88,7 +88,9 @@ def available_loaders(mc: str) -> Dict[str, Optional[str]]:
     for loader in LOADERS:
         try:
             out[loader] = resolve_loader_version(loader, mc)
-        except pmc_http.HttpError:
+        except pmc_http.HttpError as e:
+            if e.res.status == 0:
+                raise  # Firefox/relay problem, not "this loader doesn't exist"
             out[loader] = None
     return out
 

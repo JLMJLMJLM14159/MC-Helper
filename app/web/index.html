@@ -145,6 +145,7 @@ let state = {};
 let pageError = null;  // errors from actions on this page; kept across polls
 function showError(msg) { pageError = msg; render(); }
 let modsLoadedFor = null;   // pack folder whose mods are on screen
+let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
 let packList = [];
 let newLoader = null;
@@ -221,6 +222,11 @@ async function poll() {
   }
   render();
   const folder = state.pack ? state.pack.folder : null;
+  if (folder !== shownPackFolder) {
+    shownPackFolder = folder;
+    $('results').replaceChildren();  // results were for the previous pack's version/loader
+    $('results-note').textContent = '';
+  }
   if (state.extension_connected && folder && modsLoadedFor !== folder) {
     modsLoadedFor = folder;
     loadMods();

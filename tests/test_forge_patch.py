@@ -47,7 +47,10 @@ class ForgePatchTests(unittest.TestCase):
         self.assertEqual(info.variables["ROOT"], str(d.absolute()))
         self.assertEqual(info.variables["LIBRARY_DIR"], str((d / "libraries").absolute()))
         self.assertEqual(info.variables["MINECRAFT_VERSION"], "1.20.1")
-        self.assertEqual(Path(info.variables["INSTALLER"]).read_bytes(), b"PK-installer")
+        installer = Path(info.variables["INSTALLER"])
+        self.assertEqual(installer.parent, info.tmp_dir)   # temp dir, removed after install
+        self.assertFalse(installer.exists())
+        self.assertFalse((d / "work" / "bin").exists() and any((d / "work" / "bin").rglob("forge-installer.jar")))
 
 
 if __name__ == "__main__":

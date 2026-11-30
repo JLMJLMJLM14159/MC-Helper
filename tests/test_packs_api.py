@@ -72,6 +72,7 @@ class PacksApiTests(unittest.TestCase):
         self.assertIn("Minecraft", body["error"])
 
     def test_loaders_and_versions_routes(self):
+        relay.RELAY.heartbeat()  # Firefox connected
         status, body = self.call("GET", "/api/loaders", query={"mc": "1.21.1"})
         self.assertEqual(body["loaders"]["neoforge"], "21.1.268")
         orig = loaders.list_releases
@@ -84,3 +85,31 @@ class PacksApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisconnectedTests(unittest.TestCase):
+
+    def test_loaders_and_versions_say_extension_not_connected(self):
+        import relay as relay_mod
+        orig = relay_mod.RELAY.last_seen
+        relay_mod.RELAY.last_seen = 0  # Firefox gone
+        try:
+            for path, query in [("/api/loaders", {"mc": "1.21.1"}), ("/api/versions", {})]:
+                status, body = server.API[("GET", path)](query, {})
+                self.assertEqual(status, 400, path)
+                self.assertIn("extension not connected", body["error"])
+        finally:
+            relay_mod.RELAY.last_seen = orig
+
+    def test_available_loaders_raises_on_relay_failure(self):
+        from portablemc.http import HttpError, HttpResponse
+        orig = loaders._get_json
+
+        def boom(url):
+            raise HttpError(HttpResponse(None), "GET", url, None)
+        loaders._get_json = boom
+        try:
+            with self.assertRaises(HttpError):
+                loaders.available_loaders("1.21.1")
+        finally:
+            loaders._get_json = orig

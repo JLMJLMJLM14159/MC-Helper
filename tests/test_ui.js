@@ -192,6 +192,16 @@ const tests = {
       await page.getByPlaceholder('Search Modrinth (Forge, 1.12.2)…').waitFor({ timeout: 3000 });
     });
   },
+  async 'switching pack clears old search results'() {
+    await withPage(state(), async (page, posts, setState) => {
+      await page.locator('#q').fill('iris');
+      await page.locator('#q').press('Enter');
+      await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
+      setState(state({ pack: { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' } }));
+      await page.waitForTimeout(1500);
+      assert.strictEqual(await page.locator('#results li').count(), 0);
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

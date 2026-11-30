@@ -323,7 +323,7 @@ class ForgeVersion(Version):
         info.variables.setdefault("MINECRAFT_VERSION", str(self._hierarchy[-1].id))
         installer_bytes = getattr(self, "_forge_installer_bytes", None)
         if installer_bytes is not None:
-            installer_path = self.context.gen_bin_dir() / "forge-installer.jar"
+            installer_path = info.tmp_dir / "forge-installer.jar"  # removed with tmp_dir
             installer_path.parent.mkdir(parents=True, exist_ok=True)
             installer_path.write_bytes(installer_bytes)
             info.variables.setdefault("INSTALLER", str(installer_path.absolute()))

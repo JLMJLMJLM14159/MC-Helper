@@ -6,6 +6,7 @@ from typing import Optional, Tuple
 import config
 import loaders
 import packs
+import relay
 from server import api, STATE_PROVIDERS
 
 GAME_DIR: Path = config.GAME_DIR
@@ -62,14 +63,31 @@ def get_packs(query, body):
     return {"packs": [_public(p) for p in packs.list_packs(GAME_DIR)], "selected": sel[0] if sel else None}
 
 
+def _needs_firefox(fn):
+    """Routes that look things up online: say clearly when Firefox isn't connected."""
+    def wrapper(query, body):
+        from portablemc.http import HttpError
+        if not relay.RELAY.connected():
+            return 400, {"error": relay.NOT_CONNECTED_MSG}
+        try:
+            return 200, fn(query, body)
+        except HttpError as e:
+            if e.res.status == 0:
+                return 400, {"error": relay.NOT_CONNECTED_MSG}
+            return 400, {"error": f"Lookup failed (HTTP {e.res.status})"}
+    return wrapper
+
+
 @api("GET", "/api/versions")
+@_needs_firefox
 def get_versions(query, body):
-    return 200, {"versions": loaders.list_releases()}
+    return {"versions": loaders.list_releases()}
 
 
 @api("GET", "/api/loaders")
+@_needs_firefox
 def get_loaders(query, body):
-    return 200, {"loaders": loaders.available_loaders(str(query.get("mc", "")))}
+    return {"loaders": loaders.available_loaders(str(query.get("mc", "")))}
 
 
 @api("POST", "/api/packs")
