@@ -14,7 +14,18 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Optional, Tuple
 
-DOWNLOAD_THREADS = 8
+DOWNLOAD_THREADS = 8  # (kept for older callers; the live limit is parallel())
+_PARALLEL = [6]  # downloads at once through Firefox; set from config.json "parallel"
+
+
+def parallel() -> int:
+    return _PARALLEL[0]
+
+
+def set_parallel(n) -> None:
+    if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 32:
+        raise ValueError("Parallel downloads must be a number from 1 to 32")
+    _PARALLEL[0] = n
 DOWNLOAD_TIMEOUT = 600.0
 MIN_DOWNLOAD_SPEED = 32 * 1024  # bytes/s assumed for big files over a slow VPN
 CONNECTED_WINDOW = 30.0
@@ -160,6 +171,19 @@ class Relay:
         if slot is not None and slot["meter"] is not None:
             slot["meter"].update(job_id, received)
 
+    def next_jobs(self, wait: float, max_jobs: int) -> list:
+        """Long-poll for one job, then take up to max_jobs - 1 more already waiting."""
+        first = self.next_job(wait)
+        if first is None:
+            return []
+        jobs = [first]
+        while len(jobs) < max_jobs:
+            job = self.next_job(0)
+            if job is None:
+                break
+            jobs.append(job)
+        return jobs
+
     def _resolve(self, job_id: str, result) -> bool:
         self.heartbeat()
         with self._lock:
@@ -252,7 +276,7 @@ def _download(self, threads_count: int, *, partial_progress: bool = False):
     entries = [raw.entry for raw in self.entries]
     if not entries or threads_count < 1:
         return
-    workers = min(len(entries), DOWNLOAD_THREADS)
+    workers = min(len(entries), parallel())
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(_fetch_entry, i % workers, e) for i, e in enumerate(entries)]
         for count, future in enumerate(as_completed(futures), start=1):

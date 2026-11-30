@@ -155,3 +155,28 @@ class ProgressRouteTests(ServerTests):
         self.req("POST", f"/relay/result/{job['id']}", body=b"x" * 60, headers={"X-MC-Helper": "1", "X-Relay-Status": "200"})
         t.join(5)
         self.assertEqual(m.snapshot()["done"], 60)
+
+
+class BatchRouteTests(ServerTests):
+    def test_next_with_max_returns_job_list_and_parallel_header(self):
+        relay.set_parallel(12)
+        self.relay.heartbeat()
+        out = []
+        for i in range(3):
+            threading.Thread(target=lambda i=i: out.append(self.relay.submit("GET", f"https://x.test/{i}", {}, None, timeout=10)), daemon=True).start()
+        time.sleep(0.3)
+        status, headers, body = self.req("GET", "/relay/next?max=8", headers={"X-MC-Helper": "1"})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("X-Relay-Parallel"), "12")
+        jobs = json.loads(body)["jobs"]
+        self.assertEqual(len(jobs), 3)
+        for j in jobs:
+            self.req("POST", f"/relay/result/{j['id']}", body=b"ok", headers={"X-MC-Helper": "1", "X-Relay-Status": "200"})
+        relay.set_parallel(6)
+
+    def test_parallel_setting_route(self):
+        import server
+        status, body = server.API[("POST", "/api/settings")]({}, {"parallel": 16})
+        self.assertEqual((status, server.API[("GET", "/api/settings")]({}, {})[1]["parallel"]), (200, 16))
+        self.assertEqual(server.API[("POST", "/api/settings")]({}, {"parallel": 99})[0], 400)
+        server.API[("POST", "/api/settings")]({}, {"parallel": 6})

@@ -58,6 +58,24 @@ def post_log_clear(query, body):
     return 200, {"ok": True}
 
 
+@api("GET", "/api/settings")
+def get_settings(query, body):
+    return 200, {"parallel": relay.parallel()}
+
+
+@api("POST", "/api/settings")
+def post_settings(query, body):
+    try:
+        if "parallel" in body:
+            relay.set_parallel(body["parallel"])
+            cfg = config.load_config()
+            cfg["parallel"] = relay.parallel()
+            config.save_config(cfg)
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    return 200, {"parallel": relay.parallel()}
+
+
 _was_connected = [None]
 
 
@@ -146,11 +164,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard():
             return
         if path == "/relay/next":
+            from urllib.parse import parse_qs
+            q = parse_qs(parts.query)
+            extra = {"X-Relay-Parallel": str(relay.parallel())}
+            if "max" in q:  # extension 0.7+: one poller collects several jobs at once
+                try:
+                    max_jobs = max(1, min(64, int(q["max"][0])))
+                except ValueError:
+                    max_jobs = 1
+                jobs = self.relay_obj.next_jobs(LONG_POLL_SECONDS, max_jobs)
+                if jobs:
+                    self._send(200, json.dumps({"jobs": jobs}).encode("utf-8"), "application/json", extra)
+                else:
+                    self._send(204, b"", None, extra)
+                return
             job = self.relay_obj.next_job(LONG_POLL_SECONDS)
             if job is None:
-                self._send(204)
+                self._send(204, b"", None, extra)
             else:
-                self._json(200, job)
+                self._send(200, json.dumps(job).encode("utf-8"), "application/json", extra)
             return
         if path == "/api/state":
             state = {"extension_connected": self.relay_obj.connected()}
@@ -224,6 +256,10 @@ def make_server(port: int = config.PORT, relay_obj: Optional[relay.Relay] = None
 
 def main() -> None:
     logbuf.configure(config.ROOT / "logs" / "mc-helper.log")
+    try:
+        relay.set_parallel(int(config.load_config().get("parallel") or 6))
+    except (ValueError, TypeError):
+        pass
     logbuf.add("helper", "MC Helper started")
     import packs
     import packs_api  # noqa: F401  registers API routes

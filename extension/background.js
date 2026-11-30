@@ -6,7 +6,11 @@
 // for testing.
 
 const SERVER = 'http://127.0.0.1:7878';
-const WORKERS = typeof globalThis.MC_HELPER_WORKERS === 'number' ? globalThis.MC_HELPER_WORKERS : 6;
+// How many downloads run at once. MC Helper sends its "parallel downloads" setting with
+// every reply; tests can pin it with globalThis.MC_HELPER_WORKERS.
+const FIXED_PARALLEL = typeof globalThis.MC_HELPER_WORKERS === 'number' ? globalThis.MC_HELPER_WORKERS : null;
+let parallel = FIXED_PARALLEL || 6;
+let active = 0;
 
 // Only these sites can be fetched on the local program's behalf.
 const ALLOWED_HOSTS = [
@@ -115,20 +119,30 @@ async function handle(job) {
   }
 }
 
-async function worker() {
+// One connection waits for work and collects several jobs at once. (Firefox allows only 6
+// connections to one address, so one waiting connection per download would leave none
+// free for sending finished files back.) The downloads themselves run side by side.
+async function poller() {
   for (;;) {
+    const free = parallel - active;
+    if (free <= 0) { await sleep(50); continue; }
     let res;
     try {
-      res = await fetch(SERVER + '/relay/next', { headers: LOCAL, cache: 'no-store' });
+      res = await fetch(SERVER + '/relay/next?max=' + free, { headers: LOCAL, cache: 'no-store' });
     } catch (_) {
       await sleep(2000); // MC Helper not running yet
       continue;
     }
+    const p = Number(res.headers.get('X-Relay-Parallel'));
+    if (!FIXED_PARALLEL && p >= 1 && p <= 32) parallel = p;
     if (res.status === 204) continue;
     if (!res.ok) { await sleep(2000); continue; }
-    let job;
-    try { job = await res.json(); } catch (_) { continue; }
-    await handle(job);
+    let data;
+    try { data = await res.json(); } catch (_) { continue; }
+    for (const job of data.jobs || []) {
+      active++;
+      handle(job).finally(() => { active--; });
+    }
   }
 }
 
@@ -160,4 +174,4 @@ if (typeof browser !== 'undefined' && browser.webRequest) {
 }
 
 heartbeat();
-for (let i = 0; i < WORKERS; i++) worker();
+poller();

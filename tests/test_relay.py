@@ -228,3 +228,31 @@ class MeterTests(unittest.TestCase):
         with FakeWorker({"https://x.test/m.jar": (200, b"123456789")}):
             list(dl.download(2))
         self.assertEqual(relay.GAME_METER.snapshot()["done"], 9)
+
+
+class BatchTests(unittest.TestCase):
+    def test_next_jobs_returns_up_to_max(self):
+        import threading
+        r = relay.Relay()
+        r.heartbeat()
+        for i in range(5):
+            threading.Thread(target=lambda i=i: r.submit("GET", f"https://x.test/{i}", {}, None, timeout=5), daemon=True).start()
+        import time
+        time.sleep(0.3)
+        jobs = r.next_jobs(1, 3)
+        self.assertEqual(len(jobs), 3)
+        jobs += r.next_jobs(1, 10)
+        self.assertEqual(sorted(j["url"] for j in jobs), [f"https://x.test/{i}" for i in range(5)])
+        for j in jobs:
+            r.complete(j["id"], 200, {}, b"")
+        self.assertEqual(r.next_jobs(0.2, 4), [])
+
+    def test_parallel_setting_drives_download_threads(self):
+        import config
+        self.assertEqual(relay.parallel(), 6)
+        relay.set_parallel(20)
+        self.assertEqual(relay.parallel(), 20)
+        for bad in (0, 33, "x"):
+            with self.assertRaises(ValueError):
+                relay.set_parallel(bad)
+        relay.set_parallel(6)
