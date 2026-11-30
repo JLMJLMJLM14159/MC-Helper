@@ -70,7 +70,8 @@ def install_version(pack_dir: Path, version_id: str, *, kind: str, mc_version: s
     v = mods._api("GET", f"/version/{version_id}")
     folder = pack_dir / ("mods" if kind == "mod" else mods._kind_folder(kind, loader))
     exts = mods.KIND_EXTS[kind]
-    existing = {p.name: p for p in mods._files(folder, exts)}
+    files = mods._jars(folder, include_disabled=True) if kind == "mod" else mods._files(folder, exts)
+    existing = {p.name: p for p in files}
     found = mods._lookup([mods._sha1_file(p) for p in existing.values()]) if existing else {}
     same_project = [name for name, p in existing.items()
                     if found.get(mods._sha1_file(p), {}).get("project_id") == v["project_id"]]

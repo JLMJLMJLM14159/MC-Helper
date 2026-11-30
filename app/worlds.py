@@ -30,7 +30,7 @@ def _level_name(d: Path) -> str:
     try:
         data = nbt.loads((d / "level.dat").read_bytes())
         return data.value["Data"].value["LevelName"].value or d.name
-    except (OSError, ValueError, KeyError, AttributeError, EOFError):
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return d.name
 
 

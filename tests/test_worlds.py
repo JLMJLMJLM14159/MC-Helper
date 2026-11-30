@@ -107,3 +107,34 @@ class WorldsApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BadNbtTests(unittest.TestCase):
+    def test_malformed_input_is_a_clean_error_quickly(self):
+        import threading
+        bad = [b'\x0a\x00\x00\x07\x00\x01a\xff\xff\xff\xf8',          # negative byte-array length
+               b'\x0a\x00\x00\x08\x00\x01a\x00\x02\xe2\x82',          # truncated modified UTF-8
+               gzip.compress(nbt.dumps(nbt.Compound({"a": nbt.Int(1)})))[:-6],  # truncated gzip
+               b'', b'\x0a', b'\x0a\x00\x00\x63']                        # empty, cut, unknown tag
+        for data in bad:
+            out = {}
+            t = threading.Thread(target=lambda: out.setdefault("e", self._load(data)), daemon=True)
+            t.start()
+            t.join(2)
+            self.assertFalse(t.is_alive(), f"hung on {data!r}")
+            self.assertIsInstance(out["e"], ValueError, data)
+
+    def _load(self, data):
+        try:
+            nbt.loads(data)
+        except Exception as e:
+            return e
+        return None
+
+    def test_broken_level_dat_still_listed(self):
+        g = Path(tempfile.mkdtemp())
+        folder = packs.create_pack(g, "P", "1.21.1", "fabric", "x")["folder"]
+        w = g / "packs" / folder / "saves" / "Broken"
+        w.mkdir(parents=True)
+        (w / "level.dat").write_bytes(b'\x1f\x8b\x08\x00garbage')
+        self.assertEqual([x["name"] for x in worlds.list_worlds(g, folder)], ["Broken"])

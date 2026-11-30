@@ -90,7 +90,7 @@ class _Reader:
         self.d, self.i = data, 0
 
     def take(self, n: int) -> bytes:
-        if self.i + n > len(self.d):
+        if n < 0 or self.i + n > len(self.d):
             raise ValueError("NBT data ended early")
         b = self.d[self.i:self.i + n]
         self.i += n
@@ -102,7 +102,9 @@ class _Reader:
     def string(self) -> str:
         return _dec(self.take(self.num(">H")))
 
-    def payload(self, t: int) -> Tag:
+    def payload(self, t: int, depth: int = 0) -> Tag:
+        if depth > 512:
+            raise ValueError("NBT data is nested too deeply")
         if t in SIMPLE:
             return CLASSES[t](self.num(SIMPLE[t]))
         if t == BYTE_ARRAY:
@@ -111,7 +113,9 @@ class _Reader:
             return String(self.string())
         if t == LIST:
             et, n = self.num(">b"), self.num(">i")
-            return List(et, [self.payload(et) for _ in range(max(n, 0))])
+            if n < 0 or n > len(self.d):
+                raise ValueError("Bad NBT list length")
+            return List(et, [self.payload(et, depth + 1) for _ in range(n)])
         if t == COMPOUND:
             out = {}
             while True:
@@ -119,11 +123,12 @@ class _Reader:
                 if ct == END:
                     return Compound(out)
                 name = self.string()
-                out[name] = self.payload(ct)
-        if t == INT_ARRAY:
-            return IntArray([self.num(">i") for _ in range(self.num(">i"))])
-        if t == LONG_ARRAY:
-            return LongArray([self.num(">q") for _ in range(self.num(">i"))])
+                out[name] = self.payload(ct, depth + 1)
+        if t in (INT_ARRAY, LONG_ARRAY):
+            n = self.num(">i")
+            if n < 0 or n > len(self.d):
+                raise ValueError("Bad NBT array length")
+            return (IntArray if t == INT_ARRAY else LongArray)([self.num(">i" if t == INT_ARRAY else ">q") for _ in range(n)])
         raise ValueError(f"Unknown NBT tag type {t}")
 
 
@@ -153,13 +158,17 @@ def _payload(tag: Tag) -> bytes:
 
 
 def loads(data: bytes) -> Compound:
-    if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    r = _Reader(data)
-    if r.num(">b") != COMPOUND:
-        raise ValueError("Not an NBT file")
-    r.string()
-    return r.payload(COMPOUND)
+    """Parse NBT (gzipped or not). Any damage gives ValueError("Not a valid NBT file")."""
+    try:
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        r = _Reader(data)
+        if r.num(">b") != COMPOUND:
+            raise ValueError("Not an NBT file")
+        r.string()
+        return r.payload(COMPOUND)
+    except (ValueError, IndexError, EOFError, OSError, struct.error, UnicodeDecodeError, RecursionError):
+        raise ValueError("Not a valid NBT file")
 
 
 def dumps(root: Compound, name: str = "") -> bytes:

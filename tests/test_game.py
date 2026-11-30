@@ -345,3 +345,17 @@ class CrashPlayTests(GameTestBase):
         self.assertEqual(c["file"], "crash-2026-client.txt")
         self.assertIn("crashed", game.STATE["status"].lower())
         self.assertIn("boom", game.crash_report_text())
+
+
+class JvmArgsTests(unittest.TestCase):
+    def test_windows_paths_and_quotes(self):
+        self.assertEqual(game.split_jvm_args(r'-Dfoo=C:\a\b -Xss2M'), [r'-Dfoo=C:\a\b', '-Xss2M'])
+        self.assertEqual(game.split_jvm_args(r'"-Dp=C:\Program Files\x" -XX:+UseZGC'), [r'-Dp=C:\Program Files\x', '-XX:+UseZGC'])
+        self.assertEqual(game.split_jvm_args('  '), [])
+        with self.assertRaises(ValueError):
+            game.split_jvm_args('"-Dunclosed')
+
+    def test_bad_quotes_rejected_when_saving(self):
+        import packs
+        with self.assertRaises(packs.PackError):
+            packs.clean_settings({"jvm_args": '"-Dunclosed'})

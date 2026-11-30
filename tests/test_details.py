@@ -93,3 +93,16 @@ class DependencyTests(unittest.TestCase):
                                                  {"project_id": "api", "dependency_type": "optional"}]
         deps = details.dependencies("iris")
         self.assertEqual([(d["title"], d["type"]) for d in deps], [("Sodium", "required"), ("Fabric API", "optional")])
+
+
+class DisabledCopyTests(unittest.TestCase):
+    def test_install_version_replaces_turned_off_copy(self):
+        mr = FakeModrinth()
+        mods.SUBMIT = mr
+        mr.add("sodium", "Sodium", "so-1", "sodium-1.jar", b"S1")
+        mr.add("sodium", "Sodium", "so-2", "sodium-2.jar", b"S2")
+        d = Path(tempfile.mkdtemp())
+        (d / "mods").mkdir()
+        (d / "mods" / "sodium-2.jar.disabled").write_bytes(b"S2")
+        details.install_version(d, "so-1", kind="mod", mc_version="1.21.1", loader="fabric")
+        self.assertEqual(sorted(p.name for p in (d / "mods").iterdir()), ["sodium-1.jar"])

@@ -88,6 +88,27 @@ def _set(**kw) -> None:
 from portablemc.standard import StandardRunner  # noqa: E402
 
 
+def split_jvm_args(text: str) -> list:
+    """Split Java options on spaces; double quotes group a part with spaces. Backslashes are
+    kept as-is (Windows paths), unlike shlex's POSIX rules."""
+    out, cur, quoted, has = [], [], False, False
+    for ch in text or "":
+        if ch == '"':
+            quoted, has = not quoted, True
+        elif ch.isspace() and not quoted:
+            if has:
+                out.append("".join(cur))
+            cur, has = [], False
+        else:
+            cur.append(ch)
+            has = True
+    if quoted:
+        raise ValueError("Java options have an unclosed double quote")
+    if has:
+        out.append("".join(cur))
+    return out
+
+
 class LogRunner(StandardRunner):
     """Runs Minecraft and copies its output into the log (and the black window)."""
 
@@ -285,8 +306,7 @@ def _play() -> None:
             version.resolution = (int(settings["width"]), int(settings["height"]))
         env = version.install(watcher=_Progress(loaders.LOADER_NAMES.get(pack["loader"], "Minecraft")))
         memory = settings.get("memory") or config.load_config(CONFIG_PATH).get("memory") or "4G"
-        import shlex
-        extra = shlex.split(settings.get("jvm_args") or "")
+        extra = split_jvm_args(settings.get("jvm_args") or "")
         env.jvm_args[0:0] = [f"-Xmx{memory}"] + extra
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")

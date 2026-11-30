@@ -212,6 +212,8 @@ def clean_settings(new: dict, old: Optional[dict] = None) -> dict:
         a = new["jvm_args"] or ""
         if not isinstance(a, str) or len(a) > 2000 or "\n" in a:
             raise PackError("Java options must be one line, under 2000 characters")
+        if a.count('"') % 2:
+            raise PackError("Java options have an unclosed double quote")
         out["jvm_args"] = a.strip()
     for key in ("width", "height"):
         if key in new:
