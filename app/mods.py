@@ -62,10 +62,14 @@ def _sha1_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _jars(mods_dir: Path) -> List[Path]:
+DISABLED = ".disabled"  # Prism / Modrinth App convention: name.jar.disabled
+
+
+def _jars(mods_dir: Path, *, include_disabled: bool = False) -> List[Path]:
     if not mods_dir.is_dir():
         return []
-    return sorted(p for p in mods_dir.iterdir() if p.is_file() and p.suffix == ".jar")
+    return sorted(p for p in mods_dir.iterdir() if p.is_file() and
+                  (p.suffix == ".jar" or (include_disabled and p.name.endswith(".jar" + DISABLED))))
 
 
 def _primary_file(version: dict) -> dict:
@@ -77,7 +81,7 @@ def _primary_file(version: dict) -> dict:
 
 def _safe_name(name: str) -> bool:
     return bool(name) and name == os.path.basename(name) and name not in (".", "..") \
-        and "/" not in name and "\\" not in name and name.endswith(".jar")
+        and "/" not in name and "\\" not in name and (name.endswith(".jar") or name.endswith(".jar" + DISABLED))
 
 
 def _download(file: dict, mods_dir: Path) -> str:
@@ -102,12 +106,12 @@ def _lookup(hashes: List[str]) -> dict:
 
 
 def _installed_project_ids(mods_dir: Path) -> Set[str]:
-    found = _lookup([_sha1_file(p) for p in _jars(mods_dir)])
+    found = _lookup([_sha1_file(p) for p in _jars(mods_dir, include_disabled=True)])
     return {v["project_id"] for v in found.values()}
 
 
 def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
-    jars = _jars(mods_dir)
+    jars = _jars(mods_dir, include_disabled=True)
     if not jars:
         return []
     by_hash = {_sha1_file(p): p.name for p in jars}
@@ -122,11 +126,11 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
     out = []
     for h, name in by_hash.items():
         v = current.get(h)
-        entry = {"file": name, "sha1": h, "project_id": None, "title": name,
-                 "version_number": None, "icon_url": None, "update": None}
+        entry = {"file": name, "sha1": h, "project_id": None, "title": name, "disabled": name.endswith(DISABLED),
+                 "version_number": None, "version_id": None, "icon_url": None, "update": None}
         if v:
             proj = projects.get(v["project_id"], {})
-            entry.update(project_id=v["project_id"], title=proj.get("title", name),
+            entry.update(project_id=v["project_id"], title=proj.get("title", name), version_id=v["id"],
                          version_number=v.get("version_number"), icon_url=proj.get("icon_url"))
             new = latest.get(h)
             if new and new["id"] != v["id"]:
@@ -137,6 +141,17 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
         out.append(entry)
     out.sort(key=lambda m: m["title"].lower())
     return out
+
+
+def toggle(mods_dir: Path, file: str) -> str:
+    """Turn a mod off (rename to .jar.disabled) or back on. Returns the new file name."""
+    if not _safe_name(file) or not (mods_dir / file).is_file():
+        raise ValueError(f"Not a mod file: {file!r}")
+    new = file[:-len(DISABLED)] if file.endswith(DISABLED) else file + DISABLED
+    if (mods_dir / new).exists():
+        raise ValueError(f"{new} already exists")
+    os.rename(mods_dir / file, mods_dir / new)
+    return new
 
 
 def search(query: str, *, mc_version: str, loader: str) -> List[dict]:
@@ -187,9 +202,11 @@ def remove(mods_dir: Path, file: str) -> None:
     (mods_dir / file).unlink()
 
 
-def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None) -> int:
+def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None, skip=()) -> int:
+    """Update every mod with a newer version, except disabled ones and project ids in `skip` (pins)."""
     count = 0
-    pending = [m for m in list_mods(mods_dir, mc_version=mc_version, loader=loader) if m["update"]]
+    pending = [m for m in list_mods(mods_dir, mc_version=mc_version, loader=loader)
+               if m["update"] and not m["disabled"] and m["project_id"] not in skip]
     for m in pending:
         up = m["update"]
         new_name = _download({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),
@@ -347,9 +364,10 @@ def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Li
     """File names only, straight from disk (no Modrinth), shown while Modrinth is checked."""
     _check_kind(kind)
     folder = pack_dir / ("mods" if kind == "mod" else _kind_folder(kind, loader))
+    files = _jars(folder, include_disabled=True) if kind == "mod" else _files(folder, KIND_EXTS[kind])
     return [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
-             "icon_url": None, "update": None, "pending": True}
-            for p in sorted(_files(folder, KIND_EXTS[kind]), key=lambda p: p.name.lower())]
+             "icon_url": None, "update": None, "pending": True, "disabled": p.name.endswith(DISABLED)}
+            for p in sorted(files, key=lambda p: p.name.lower())]
 
 
 def installed_project_ids(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Set[str]:
@@ -454,12 +472,13 @@ def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str
     (folder / file).unlink()
 
 
-def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: str, progress=None) -> int:
+def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: str, progress=None, skip=()) -> int:
     _check_kind(kind)
     if kind == "mod":
-        return update_all(pack_dir / "mods", mc_version=mc_version, loader=loader, progress=progress)
+        return update_all(pack_dir / "mods", mc_version=mc_version, loader=loader, progress=progress, skip=skip)
     folder = pack_dir / _kind_folder(kind, loader)
-    pending = [m for m in list_installed(pack_dir, kind=kind, mc_version=mc_version, loader=loader) if m["update"]]
+    pending = [m for m in list_installed(pack_dir, kind=kind, mc_version=mc_version, loader=loader)
+               if m["update"] and m["project_id"] not in skip]
     for i, m in enumerate(pending, start=1):
         up = m["update"]
         new = _download_any({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),

@@ -555,3 +555,39 @@ class LocalNamesTests(ModsApiTests):
         self.assertEqual(status, 200)
         self.assertEqual([(m["file"], m["title"], m["pending"]) for m in body["items"]], [("sodium-fabric-0.6.0.jar", "sodium-fabric-0.6.0.jar", True)])
         self.assertEqual(self.mr.calls, [])
+
+
+class ToggleAndPinTests(ModsApiTests):
+    def test_toggle_disable_enable_and_listing(self):
+        p = self.select_new()
+        d = self.g / "packs" / p["folder"] / "mods"
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium"})
+        status, _ = self.call("POST", "/api/toggle", body={"kind": "mod", "file": "sodium-1.jar"})
+        self.assertEqual(status, 200)
+        self.assertEqual(sorted(x.name for x in d.iterdir()), ["sodium-1.jar.disabled"])
+        items = self.call("GET", "/api/installed", {"kind": "mod"})[1]["items"]
+        self.assertEqual([(m["file"], m["title"], m["disabled"]) for m in items], [("sodium-1.jar.disabled", "Sodium", True)])
+        local = self.call("GET", "/api/installed", {"kind": "mod", "local": "1"})[1]["items"]
+        self.assertEqual([m["file"] for m in local], ["sodium-1.jar.disabled"])
+        self.call("POST", "/api/toggle", body={"kind": "mod", "file": "sodium-1.jar.disabled"})
+        self.assertEqual(sorted(x.name for x in d.iterdir()), ["sodium-1.jar"])
+        self.assertEqual(self.call("POST", "/api/toggle", body={"kind": "mod", "file": "../x.jar"})[0], 400)
+        self.call("POST", "/api/toggle", body={"kind": "mod", "file": "sodium-1.jar"})
+        self.assertEqual(self.call("POST", "/api/remove", body={"kind": "mod", "file": "sodium-1.jar.disabled"})[0], 200)
+        self.assertEqual(list(d.iterdir()), [])
+
+    def test_update_all_skips_disabled_and_pinned(self):
+        import details
+        p = self.select_new()
+        pd = self.g / "packs" / p["folder"]
+        self.mr.add("lith", "Lithium", "li-1", "lithium-1.jar", b"L1")
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium"})
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "lith"})
+        self.mr.add("sodium", "Sodium", "so-2", "sodium-2.jar", b"SO2")
+        self.mr.add("lith", "Lithium", "li-2", "lithium-2.jar", b"L2")
+        details.set_pin(pd, "sodium", "so-1")
+        self.call("POST", "/api/toggle", body={"kind": "mod", "file": "lithium-1.jar"})
+        items = {m["file"]: m for m in self.call("GET", "/api/installed", {"kind": "mod"})[1]["items"]}
+        self.assertTrue(items["sodium-1.jar"]["pinned"])
+        self.call("POST", "/api/update-all", body={"kind": "mod"})
+        self.assertEqual(sorted(x.name for x in (pd / "mods").iterdir()), ["lithium-1.jar.disabled", "sodium-1.jar"])

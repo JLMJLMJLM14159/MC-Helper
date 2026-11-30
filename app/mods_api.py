@@ -87,7 +87,12 @@ def get_installed(query, body):
     pack_dir, p = _pack()
     if query.get("local") == "1":
         return {"items": mods.list_local(pack_dir, kind=kind, loader=p["loader"])}
-    return {"items": mods.list_installed(pack_dir, kind=kind, **p)}
+    import details
+    pins = details.pins(pack_dir)
+    items = mods.list_installed(pack_dir, kind=kind, **p)
+    for m in items:
+        m["pinned"] = m.get("project_id") in pins
+    return {"items": items}
 
 
 @api("GET", "/api/browse")
@@ -139,8 +144,19 @@ def post_update_all(query, body):
         pack_dir, p = _pack()
     except ValueError as e:
         return 400, {"error": str(e)}
+    import details
+    skip = set(details.pins(pack_dir))
     return _background("Checking for updates…", lambda progress: mods.update_all_content(
-        pack_dir, kind=kind, progress=progress, **p))
+        pack_dir, kind=kind, progress=progress, skip=skip, **p))
+
+
+@api("POST", "/api/toggle")
+@_guarded
+def post_toggle(query, body):
+    if _kind(body) != "mod":
+        raise ValueError("Only mods can be turned off here — resource packs are switched in-game")
+    pack_dir, _p = _pack()
+    return {"file": mods.toggle(pack_dir / "mods", str(body.get("file", "")))}
 
 
 @api("GET", "/api/shader-support")
