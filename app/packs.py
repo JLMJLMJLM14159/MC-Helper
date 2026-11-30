@@ -78,7 +78,8 @@ def list_packs(game_dir: Path) -> List[dict]:
     root = _packs_root(game_dir)
     if not root.is_dir():
         return []
-    found = [p for p in (_read(d) for d in root.iterdir() if d.is_dir()) if p]
+    # Dot-folders are modpacks still being installed.
+    found = [p for p in (_read(d) for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")) if p]
     return sorted(found, key=lambda p: p.get("name", "").lower())
 
 

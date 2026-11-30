@@ -7,6 +7,7 @@ import config
 import loaders
 import packs
 import relay
+import tasks
 from server import api, STATE_PROVIDERS
 
 GAME_DIR: Path = config.GAME_DIR
@@ -19,6 +20,8 @@ _lock = threading.Lock()
 def select(folder: Optional[str], game_dir: Optional[Path] = None, config_path: Optional[Path] = None) -> None:
     cfg_path = config_path or CONFIG_PATH
     cfg = config.load_config(cfg_path)
+    if cfg.get("pack") != folder:
+        tasks.dismiss()  # a "which world?" question belonged to the old pack
     cfg["pack"] = folder
     config.save_config(cfg, cfg_path)
 
@@ -135,6 +138,8 @@ def post_delete(query, body):
     import game
     if game.STATE.get("busy"):
         raise ValueError("Close Minecraft before deleting a modpack")
+    if tasks.snapshot()["active"]:
+        raise ValueError("Wait for the download to finish before deleting a modpack")
     folder = str(body.get("folder", ""))
     dest = packs.delete_pack(GAME_DIR, folder)
     if config.load_config(CONFIG_PATH).get("pack") == folder:

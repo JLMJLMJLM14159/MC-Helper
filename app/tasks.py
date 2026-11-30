@@ -1,10 +1,11 @@
 """One content download task at a time (mod/pack installs, updates), with progress the
-page polls through /api/state."""
+page polls through /api/state. `seq` goes up with every task so the page can notice
+tasks that start and finish between two polls."""
 import threading
 from typing import Optional
 
 _lock = threading.Lock()
-TASK = {"active": False, "label": "", "done": 0, "total": 0, "error": None}
+TASK = {"seq": 0, "active": False, "label": "", "done": 0, "total": 0, "error": None, "needs_world": None}
 
 
 def start(label: str, total: int = 1) -> bool:
@@ -12,7 +13,8 @@ def start(label: str, total: int = 1) -> bool:
     with _lock:
         if TASK["active"]:
             return False
-        TASK.update(active=True, label=label, done=0, total=max(total, 1), error=None)
+        TASK.update(seq=TASK["seq"] + 1, active=True, label=label, done=0, total=max(total, 1),
+                    error=None, needs_world=None)
         return True
 
 
@@ -21,9 +23,15 @@ def step(label: str, done: int, total: int) -> None:
         TASK.update(label=label, done=done, total=max(total, 1))
 
 
-def finish(error: Optional[str] = None) -> None:
+def finish(error: Optional[str] = None, needs_world: Optional[dict] = None) -> None:
     with _lock:
-        TASK.update(active=False, error=error)
+        TASK.update(active=False, error=error, needs_world=needs_world)
+
+
+def dismiss() -> None:
+    """Forget a pending 'which world?' question (cancelled, or the pack changed)."""
+    with _lock:
+        TASK["needs_world"] = None
 
 
 def snapshot() -> dict:

@@ -293,6 +293,22 @@ const tests = {
       assert.ok(await page.locator('#mods').isHidden(), 'no installed list on the modpack tab');
     });
   },
+  async 'fast-failing task error is still shown'() {
+    await withPage(state({ task: { seq: 4, active: false, label: '', done: 0, total: 1, error: 'old error' } }), async (page, posts, setState) => {
+      await page.waitForTimeout(1200);
+      assert.ok(await page.locator('#error').isHidden(), 'old task errors are not replayed on load');
+      setState(state({ task: { seq: 5, active: false, label: '', done: 0, total: 1, error: 'Modrinth answered HTTP 500' } }));
+      await page.getByText('Modrinth answered HTTP 500').waitFor({ timeout: 3000 });
+    });
+  },
+  async 'world picker cancel stays cancelled'() {
+    await withPage(state({ task: { seq: 1, active: false, label: '', done: 0, total: 1, error: null,
+      needs_world: { project_id: 'veins', worlds: ['W1'] } } }), async (page, posts) => {
+      await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
+      await page.waitForTimeout(300);
+      assert.ok(posts.some((p) => p.path === '/api/task/dismiss'));
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

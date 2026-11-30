@@ -7,7 +7,9 @@ import io
 import json
 import os
 import shutil
+import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Optional
 from urllib.parse import urlsplit
@@ -19,6 +21,9 @@ LOADER_DEPS = {"fabric-loader": "fabric", "neoforge": "neoforge", "forge": "forg
 OTHER_LOADERS = {"quilt-loader": "Quilt"}
 # Modrinth only allows modpack downloads from these hosts.
 ALLOWED_HOSTS = {"cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"}
+RESERVED = {"pack.json", "pack.json.part"}  # MC Helper's own files in a pack folder
+MAX_FILE_BYTES = 1024 ** 3          # 1 GB per file
+MAX_TOTAL_BYTES = 8 * 1024 ** 3     # 8 GB per modpack
 
 
 def _safe_rel(path: str) -> Optional[PurePosixPath]:
@@ -27,6 +32,8 @@ def _safe_rel(path: str) -> Optional[PurePosixPath]:
         return None
     p = PurePosixPath(path)
     if p.is_absolute() or any(part in ("..", "") for part in p.parts):
+        return None
+    if len(p.parts) == 1 and p.parts[0].lower() in RESERVED:
         return None
     return p
 
@@ -47,6 +54,8 @@ def _get(url: str) -> bytes:
         raise mods.ModError(str(e))
     if status != 200:
         raise mods.ModError(f"Download failed (HTTP {status}): {url}")
+    if len(data) > MAX_FILE_BYTES:
+        raise mods.ModError(f"A file in this modpack is too large: {url}")
     return data
 
 
@@ -94,13 +103,21 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
     for n in override_names:
         if _safe_rel(n.split("/", 1)[1]) is None:
             raise mods.ModError(f"This modpack contains an unsafe file path: {n!r}")
+    sizes = [z.getinfo(n).file_size for n in override_names] + [int(f.get("fileSize") or 0) for f in files]
+    if any(size > MAX_FILE_BYTES for size in sizes) or sum(sizes) > MAX_TOTAL_BYTES:
+        raise mods.ModError("This modpack is too large to install")
 
     try:
         title = mods._api("GET", f"/project/{project_id}").get("title") or index.get("name") or "Modpack"
     except mods.ModError:
         title = index.get("name") or "Modpack"
-    pack = packs.create_pack(game_dir, title, mc, loader, loader_version)
-    pack_dir = packs.pack_dir(game_dir, pack["folder"])
+    name = packs._check_name(title)
+    # Build the pack in a hidden folder; it only appears (renamed, with pack.json)
+    # once everything is in place.
+    root = game_dir / "packs"
+    root.mkdir(parents=True, exist_ok=True)
+    pack_dir = root / f".installing-{uuid.uuid4().hex[:8]}"
+    pack_dir.mkdir()
     try:
         for i, f in enumerate(files, start=1):
             dest = _target(pack_dir, f["path"])
@@ -121,7 +138,13 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
                     dest = _target(pack_dir, n[len(prefix):])
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(z.read(n))
+        (pack_dir / "mods").mkdir(exist_ok=True)
+        folder = packs._unique_folder(game_dir, name)
+        packs._write(pack_dir, {"name": name, "mc_version": mc, "loader": loader,
+                                "loader_version": loader_version,
+                                "created": datetime.now().isoformat(timespec="seconds")})
+        os.rename(pack_dir, root / folder)
     except BaseException:
         shutil.rmtree(pack_dir, ignore_errors=True)  # brand-new folder, never held user data
         raise
-    return pack
+    return packs.get_pack(game_dir, folder)

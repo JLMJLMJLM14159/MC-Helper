@@ -142,3 +142,52 @@ class ModpackApiTests(unittest.TestCase):
         self.assertEqual(listed["selected"], listed["packs"][0]["folder"])
         status, res = server.API[("GET", "/api/browse")]({"kind": "modpack", "q": "cool"}, {})
         self.assertEqual([h["title"] for h in res["hits"]], ["Cool Pack"])
+
+
+class FinalReviewMrpackTests(unittest.TestCase):
+    def setUp(self):
+        self.g = Path(tempfile.mkdtemp())
+        self.mr = FakeModrinth()
+        mods.SUBMIT = self.mr
+
+    def publish(self, data):
+        self.mr.add("pk", "Cool Pack", "pk1", "cool.mrpack", data, loaders=("fabric",), kind="modpack")
+
+    def test_cannot_overwrite_pack_json(self):
+        deps = {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+        for files, ov in [([entry("pack.json", b"{}")], None), ([entry("PACK.JSON", b"{}")], None),
+                          ([], {"pack.json": "{}"}), ([], {"Pack.Json.part": "{}"})]:
+            for f in files:
+                self.mr.files[f["downloads"][0]] = b"{}"
+            self.publish(make_mrpack(files, deps, overrides=ov))
+            with self.assertRaises(mods.ModError):
+                mrpack.install_modpack(self.g, "pk")
+            del self.mr.versions["pk"]
+        self.assertEqual(packs.list_packs(self.g), [])
+
+    def test_pack_hidden_until_install_finishes(self):
+        self.mr.files["https://cdn.modrinth.com/data/a.jar"] = b"A"
+        self.publish(make_mrpack([entry("mods/a.jar", b"A")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        seen = []
+        mrpack.install_modpack(self.g, "pk", progress=lambda *a: seen.append(packs.list_packs(self.g)))
+        self.assertEqual(seen, [[]])
+        self.assertEqual([p["name"] for p in packs.list_packs(self.g)], ["Cool Pack"])
+        self.assertEqual([p.name for p in (self.g / "packs").iterdir() if p.name.startswith(".")], [])
+
+    def test_size_limits(self):
+        old = (mrpack.MAX_FILE_BYTES, mrpack.MAX_TOTAL_BYTES)
+        try:
+            mrpack.MAX_FILE_BYTES = 10
+            self.publish(make_mrpack([], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}, overrides={"config/big.txt": "x" * 50}))
+            with self.assertRaises(mods.ModError) as cm:
+                mrpack.install_modpack(self.g, "pk")
+            self.assertIn("too large", str(cm.exception))
+            del self.mr.versions["pk"]
+            e = entry("mods/a.jar", b"A")
+            e["fileSize"] = 999
+            self.publish(make_mrpack([e], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+            with self.assertRaises(mods.ModError):
+                mrpack.install_modpack(self.g, "pk")
+        finally:
+            mrpack.MAX_FILE_BYTES, mrpack.MAX_TOTAL_BYTES = old
+        self.assertEqual(packs.list_packs(self.g), [])

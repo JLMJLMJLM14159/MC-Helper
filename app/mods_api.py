@@ -52,15 +52,13 @@ def _background(label: str, work, project_id=None):
             work(lambda lbl, done, total: tasks.step(lbl, done, total))
             tasks.finish()
         except mods.NeedsWorld as e:
-            tasks.finish()
-            tasks.TASK["needs_world"] = {"project_id": project_id, "worlds": e.worlds}
+            tasks.finish(needs_world={"project_id": project_id, "worlds": e.worlds})
         except (mods.ModError, ValueError) as e:
             tasks.finish(str(e))
         except PermissionError:
             tasks.finish("A file is in use — close Minecraft first")
         except Exception as e:  # keep the page informed rather than silent
             tasks.finish(f"Something went wrong: {e}")
-    tasks.TASK.pop("needs_world", None)
     RUN(run)
     return 200, {"started": True}
 
@@ -154,6 +152,12 @@ def post_install_modpack(query, body):
         pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress)
         packs_api.select(pack["folder"])
     return _background("Getting the modpack…", work)
+
+
+@api("POST", "/api/task/dismiss")
+def post_task_dismiss(query, body):
+    tasks.dismiss()
+    return 200, {"ok": True}
 
 
 STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot()})

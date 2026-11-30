@@ -391,7 +391,7 @@ const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shad
 let kind = 'mod';
 let page = 1;
 let query = '';
-let lastTaskActive = false;
+let handledTaskSeq = null;  // last finished task the page has reacted to
 
 const fmtCount = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
@@ -542,6 +542,7 @@ function renderTask() {
     $('task').querySelector('.bar > div').style.width = `${Math.round((t.done / Math.max(t.total, 1)) * 100)}%`;
   }
   const nw = t.needs_world;
+  if (!nw) $('world-picker').hidden = true;
   if (nw && !t.active) {
     if ($('world-picker').hidden) {
       $('world-select').replaceChildren(...nw.worlds.map((w) => el('option', { value: w }, w)));
@@ -551,14 +552,19 @@ function renderTask() {
       $('world-install').onclick = () => contentAction('POST', '/api/install', { kind: 'datapack', project_id: nw.project_id, world: $('world-select').value });
     }
   }
-  if (lastTaskActive && !t.active) {
+  if (handledTaskSeq === null) handledTaskSeq = t.active ? (t.seq || 0) - 1 : (t.seq || 0);  // don't replay old results
+  if (!t.active && t.seq !== undefined && t.seq !== handledTaskSeq) {
+    handledTaskSeq = t.seq;
     if (t.error) showError(t.error);
     if (kind === 'modpack') loadPacks();  // a new pack was created and selected
     refreshContent();
   }
-  lastTaskActive = !!t.active;
 }
-$('world-cancel').addEventListener('click', () => { $('world-picker').hidden = true; });
+$('world-cancel').addEventListener('click', async () => {
+  $('world-picker').hidden = true;
+  try { await call('POST', '/api/task/dismiss'); } catch (_) {}
+  poll();
+});
 
 selectTab('mod');
 loadPacks();

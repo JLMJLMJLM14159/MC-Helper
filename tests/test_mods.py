@@ -389,3 +389,35 @@ class ContentKindTests(unittest.TestCase):
         self.assertEqual(mods.list_installed(self.pack, kind="resourcepack", **P), [])
         with self.assertRaises(ValueError):
             mods.remove_content(self.pack, "../mods/x.jar", kind="shader")
+
+
+class FinalReviewApiTests(ModsApiTests):
+    def test_task_sequence_increases(self):
+        import tasks
+        tasks.finish()
+        a = tasks.snapshot()["seq"]
+        tasks.start("x", 1)
+        tasks.finish("err")
+        self.assertEqual(tasks.snapshot()["seq"], a + 1)
+
+    def test_dismiss_and_pack_switch_clear_world_prompt(self):
+        p = self.select_new()
+        (self.g / "packs" / p["folder"] / "saves" / "W1").mkdir(parents=True)
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins"})
+        self.assertIsNotNone(self.tasks.snapshot().get("needs_world"))
+        self.assertEqual(self.call("POST", "/api/task/dismiss")[0], 200)
+        self.assertIsNone(self.tasks.snapshot().get("needs_world"))
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins"})
+        q = self.packs.create_pack(self.g, "Q", "1.21.1", "fabric", "x")
+        self.call("POST", "/api/packs/select", body={"folder": q["folder"]})
+        self.assertIsNone(self.tasks.snapshot().get("needs_world"))
+
+    def test_delete_refused_while_download_runs(self):
+        p = self.select_new()
+        self.tasks.start("busy", 1)
+        try:
+            status, body = self.call("POST", "/api/packs/delete", body={"folder": p["folder"]})
+        finally:
+            self.tasks.finish()
+        self.assertEqual(status, 400)
+        self.assertIn("download", body["error"])
