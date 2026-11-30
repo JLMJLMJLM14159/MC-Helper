@@ -129,6 +129,7 @@ class ForgeVersion(Version):
                 self._forge_installer_spec.version = f"{original_version}{suffix}"
                 install_jar_url = f"{self._forge_repo_url}{self._forge_installer_spec.file_path()}"
                 install_jar_res = res = http_request("GET", install_jar_url, accept="application/java-archive")
+                self._forge_installer_bytes = install_jar_res.data  # mc-helper patch
                 install_jar = ZipFile(BytesIO(install_jar_res.data))
                 break
             except HttpError as error:
@@ -316,6 +317,16 @@ class ForgeVersion(Version):
         # one, so we use its path.
         info.variables["SIDE"] = "client"
         info.variables["MINECRAFT_JAR"] = str(self._jar_path.absolute())
+        # mc-helper patch: variables newer (Neo)Forge installers expect.
+        info.variables.setdefault("ROOT", str(self.context.versions_dir.parent.absolute()))
+        info.variables.setdefault("LIBRARY_DIR", str(self.context.libraries_dir.absolute()))
+        info.variables.setdefault("MINECRAFT_VERSION", str(self._hierarchy[-1].id))
+        installer_bytes = getattr(self, "_forge_installer_bytes", None)
+        if installer_bytes is not None:
+            installer_path = self.context.gen_bin_dir() / "forge-installer.jar"
+            installer_path.parent.mkdir(parents=True, exist_ok=True)
+            installer_path.write_bytes(installer_bytes)
+            info.variables.setdefault("INSTALLER", str(installer_path.absolute()))
 
         def replace_install_args(txt: str) -> str:
             txt = txt.format_map(info.variables)
@@ -328,6 +339,15 @@ class ForgeVersion(Version):
             return txt
 
         for processor in info.processors:
+
+            # mc-helper patch: Mojang mappings are downloaded through the relay (Firefox)
+            # instead of by the processor's own Java networking, which would bypass it.
+            if "DOWNLOAD_MOJMAPS" in processor.args:
+                out = Path(replace_install_args(processor.args[processor.args.index("--output") + 1]))
+                url = self._metadata["downloads"]["client_mappings"]["url"]
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(http_request("GET", url).data)
+                continue
 
             # Extract the main-class from manifest. Required because we cannot use 
             # both -cp and -jar.
