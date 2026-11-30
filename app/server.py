@@ -1,0 +1,208 @@
+"""MC Helper local server: serves the page, the relay endpoints for the Firefox
+extension, and the small JSON API the page uses."""
+import json
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable, Dict, Optional, Tuple
+from urllib.parse import urlsplit
+
+# The Windows embeddable Python ignores the script's folder; add it ourselves.
+APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+import relay  # noqa: E402
+
+relay.install_into_portablemc()  # before anything imports portablemc.auth/standard/fabric
+
+import config  # noqa: E402
+
+LONG_POLL_SECONDS = 25.0
+MAX_BODY = 512 * 1024 * 1024
+
+# API registry: (method, path) -> fn(query: dict, body: dict) -> (status, json-able)
+ApiFn = Callable[[dict, dict], Tuple[int, object]]
+API: Dict[Tuple[str, str], ApiFn] = {}
+# Extra state providers merged into /api/state.
+STATE_PROVIDERS: list = []
+# Called with the raw query string when the Microsoft sign-in page reports back.
+AUTH_CALLBACK: list = []
+
+
+def api(method: str, path: str):
+    def deco(fn: ApiFn) -> ApiFn:
+        API[(method, path)] = fn
+        return fn
+    return deco
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "MCHelper/0.1"
+    relay_obj = relay.RELAY
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # -- guards ---------------------------------------------------------
+    def _allowed_hosts(self):
+        port = self.server.server_address[1]
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def _guard(self) -> bool:
+        """Only our page and our extension may use /api and /relay."""
+        if self.headers.get("X-MC-Helper") != "1" or self.headers.get("Host") not in self._allowed_hosts():
+            self._send(403, b"forbidden", "text/plain")
+            return False
+        origin = self.headers.get("Origin")
+        if origin and not (origin.startswith("moz-extension://")
+                           or origin in {f"http://{h}" for h in self._allowed_hosts()}):
+            self._send(403, b"forbidden", "text/plain")
+            return False
+        return True
+
+    # -- helpers --------------------------------------------------------
+    def _send(self, status: int, body: bytes = b"", ctype: Optional[str] = None, extra: Optional[dict] = None):
+        self.send_response(status)
+        if ctype:
+            self.send_header("Content-Type", ctype)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _json(self, status: int, obj):
+        self._send(status, json.dumps(obj).encode("utf-8"), "application/json")
+
+    def _body(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            raise ValueError("body too large")
+        return self.rfile.read(length) if length else b""
+
+    # -- routes ---------------------------------------------------------
+    def do_OPTIONS(self):
+        # Never approve CORS preflights: foreign pages can't send X-MC-Helper.
+        self._send(403, b"", None)
+
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        path = parts.path
+        if path in ("", "/"):
+            if parts.query and AUTH_CALLBACK:
+                for cb in AUTH_CALLBACK:
+                    cb(parts.query)
+                self._send(200, b"<!doctype html><meta charset=utf-8><title>Signed in</title>"
+                                b"<p>Sign-in received. You can close this tab.</p>",
+                           "text/html; charset=utf-8", {"Access-Control-Allow-Origin": "*"})
+                return
+            page = (APP_DIR / "web" / "index.html").read_bytes()
+            self._send(200, page, "text/html; charset=utf-8")
+            return
+        if not self._guard():
+            return
+        if path == "/relay/next":
+            job = self.relay_obj.next_job(LONG_POLL_SECONDS)
+            if job is None:
+                self._send(204)
+            else:
+                self._json(200, job)
+            return
+        if path == "/api/state":
+            state = {"extension_connected": self.relay_obj.connected(), "mc_version": config.MC_VERSION}
+            for provider in STATE_PROVIDERS:
+                state.update(provider())
+            self._json(200, state)
+            return
+        self._api("GET", path, parts.query)
+
+    def do_POST(self):
+        parts = urlsplit(self.path)
+        path = parts.path
+        if not self._guard():
+            return
+        try:
+            body = self._body()
+        except ValueError:
+            self._send(413)
+            return
+        if path.startswith("/relay/result/"):
+            job_id = path.rsplit("/", 1)[1]
+            status = int(self.headers.get("X-Relay-Status") or 0)
+            try:
+                headers = json.loads(self.headers.get("X-Relay-Headers") or "{}")
+            except ValueError:
+                headers = {}
+            self.relay_obj.complete(job_id, status, headers, body)
+            self._send(204)
+            return
+        if path.startswith("/relay/error/"):
+            job_id = path.rsplit("/", 1)[1]
+            self.relay_obj.fail(job_id, body.decode("utf-8", "replace") or "unknown error")
+            self._send(204)
+            return
+        self._api("POST", path, parts.query, body)
+
+    def _api(self, method: str, path: str, query: str, body: bytes = b""):
+        from urllib.parse import parse_qs
+        fn = API.get((method, path))
+        if fn is None:
+            self._send(404, b"not found", "text/plain")
+            return
+        try:
+            data = json.loads(body) if body else {}
+            q = {k: v[0] for k, v in parse_qs(query).items()}
+            status, obj = fn(q, data)
+        except Exception as e:  # report, don't crash the server
+            status, obj = 500, {"error": str(e)}
+        self._json(status, obj)
+
+
+def make_server(port: int = config.PORT, relay_obj: Optional[relay.Relay] = None) -> ThreadingHTTPServer:
+    handler = type("BoundHandler", (Handler,), {"relay_obj": relay_obj or relay.RELAY})
+    srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    srv.daemon_threads = True
+    return srv
+
+
+def main() -> None:
+    import game  # noqa: F401  registers API routes
+    import mods_api  # noqa: F401  registers API routes
+    try:
+        srv = make_server()
+    except OSError:
+        print(f"Port {config.PORT} is busy — is MC Helper already running? Close the other window and try again.")
+        input("Press Enter to exit.")
+        return
+    url = f"http://localhost:{config.PORT}"
+    print(f"MC Helper running. Open {url} in Firefox (with the MC Helper extension loaded).")
+    print("Keep this window open while you play. Close it to stop.")
+    if "--no-browser" not in sys.argv:
+        threading.Timer(0.5, lambda: _open_firefox(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def _open_firefox(url: str) -> None:
+    try:
+        webbrowser.get("firefox").open(url)
+    except webbrowser.Error:
+        import os
+        for exe in (r"C:\Program Files\Mozilla Firefox\firefox.exe",
+                    r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe"):
+            if os.path.exists(exe):
+                import subprocess
+                subprocess.Popen([exe, url])
+                return
+        webbrowser.open(url)
+
+
+if __name__ == "__main__":
+    main()

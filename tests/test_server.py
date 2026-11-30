@@ -1,0 +1,122 @@
+import http.client
+import json
+import threading
+import time
+import unittest
+
+from helpers import relay
+import server
+
+
+class ServerTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.relay = relay.Relay()
+        cls.srv = server.make_server(port=0, relay_obj=cls.relay)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def req(self, method, path, body=None, headers=None, host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Host": host or f"127.0.0.1:{self.port}"}
+        h.update(headers or {})
+        conn.request(method, path, body=body, headers=h)
+        res = conn.getresponse()
+        return res.status, dict(res.getheaders()), res.read()
+
+    def test_index_served(self):
+        status, headers, body = self.req("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(b"<html", body.lower())
+
+    def test_api_requires_header(self):
+        status, _, _ = self.req("GET", "/api/state")
+        self.assertEqual(status, 403)
+
+    def test_relay_requires_header(self):
+        status, _, _ = self.req("GET", "/relay/next")
+        self.assertEqual(status, 403)
+
+    def test_foreign_host_rejected(self):
+        status, _, _ = self.req("GET", "/api/state", headers={"X-MC-Helper": "1"}, host=f"evil.com:{self.port}")
+        self.assertEqual(status, 403)
+
+    def test_localhost_host_allowed(self):
+        status, _, _ = self.req("GET", "/api/state", headers={"X-MC-Helper": "1"}, host=f"localhost:{self.port}")
+        self.assertEqual(status, 200)
+
+    def test_cors_preflight_not_approved(self):
+        status, headers, _ = self.req("OPTIONS", "/api/play", headers={
+            "Origin": "https://evil.com", "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-mc-helper"})
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+        self.assertNotIn("access-control-allow-origin", {k.lower() for k in headers})
+
+    def test_relay_roundtrip_over_http(self):
+        result = {}
+
+        def submit():
+            result["r"] = self.relay.submit("POST", "https://x.test/a", {"K": "V"}, b"in", timeout=10)
+
+        t = threading.Thread(target=submit)
+        t.start()
+        status, _, body = self.req("GET", "/relay/next", headers={"X-MC-Helper": "1"})
+        self.assertEqual(status, 200)
+        job = json.loads(body)
+        self.assertEqual(job["url"], "https://x.test/a")
+        status, _, _ = self.req("POST", f"/relay/result/{job['id']}", body=b"\x00\x01binary",
+                                headers={"X-MC-Helper": "1", "X-Relay-Status": "201",
+                                         "X-Relay-Headers": json.dumps({"content-type": "x/y"})})
+        self.assertEqual(status, 204)
+        t.join(5)
+        self.assertEqual(result["r"], (201, {"content-type": "x/y"}, b"\x00\x01binary"))
+
+    def test_relay_error_over_http(self):
+        result = {}
+
+        def submit():
+            try:
+                self.relay.submit("GET", "https://x.test/e", {}, None, timeout=10)
+            except relay.RelayError as e:
+                result["e"] = str(e)
+
+        t = threading.Thread(target=submit)
+        t.start()
+        _, _, body = self.req("GET", "/relay/next", headers={"X-MC-Helper": "1"})
+        job = json.loads(body)
+        self.req("POST", f"/relay/error/{job['id']}", body=b"host not allowed: x.test", headers={"X-MC-Helper": "1"})
+        t.join(5)
+        self.assertEqual(result["e"], "host not allowed: x.test")
+
+    def test_relay_next_empty_is_204(self):
+        server.LONG_POLL_SECONDS = 0.2
+        status, _, _ = self.req("GET", "/relay/next", headers={"X-MC-Helper": "1"})
+        self.assertEqual(status, 204)
+
+    def test_state_reports_extension(self):
+        self.relay.next_job(0)
+        status, _, body = self.req("GET", "/api/state", headers={"X-MC-Helper": "1"})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["extension_connected"])
+
+
+class ConfigTests(unittest.TestCase):
+
+    def test_defaults_and_save(self):
+        import tempfile
+        from pathlib import Path
+        import config
+        p = Path(tempfile.mkdtemp()) / "config.json"
+        self.assertEqual(config.load_config(p), {"memory": "4G", "email": None})
+        config.save_config({"memory": "6G", "email": "a@b.c"}, p)
+        self.assertEqual(config.load_config(p)["memory"], "6G")
+        self.assertEqual(config.MC_VERSION, "1.21.1")
+
+
+if __name__ == "__main__":
+    unittest.main()
