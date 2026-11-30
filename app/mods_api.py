@@ -9,6 +9,23 @@ import tasks
 from server import api, STATE_PROVIDERS
 
 RUN = lambda fn: threading.Thread(target=fn, daemon=True).start()  # noqa: E731  (replaced in tests)
+
+
+def _open_folder(path) -> None:
+    """Show a folder in Explorer (Windows) / the file manager."""
+    import os
+    import subprocess
+    import sys
+    if sys.platform == "win32":
+        os.startfile(str(path))  # noqa: S606
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+OPEN_FOLDER = _open_folder  # replaced in tests
+FOLDERS_YOU_CAN_OPEN = {"new-world-datapacks", "resourcepacks", "shaderpacks", "mods", "saves"}
 _lock = threading.Lock()  # quick operations (list, remove) one at a time
 
 BUSY = "Another download is still running"
@@ -83,7 +100,7 @@ def get_browse(query, body):
     pack_dir, p = _pack()
     res = mods.browse(query.get("q", ""), kind=kind, sort=query.get("sort", "downloads"),
                       page=int(query.get("page") or 1), **p)
-    installed = mods.installed_project_ids(pack_dir, kind=kind)
+    installed = mods.installed_project_ids(pack_dir, kind=kind, loader=p["loader"])
     for h in res["hits"]:
         h["installed"] = h["project_id"] in installed
     return res
@@ -98,16 +115,18 @@ def post_install(query, body):
         return 400, {"error": str(e)}
     project_id = str(body.get("project_id", ""))
     world = body.get("world")
+    world = str(world) if world is not None else None
+    target = body.get("target") if body.get("target") in ("new", "world") else None
     return _background("Starting download…", lambda progress: mods.install_content(
-        pack_dir, project_id, kind=kind, world=world, progress=progress, **p), project_id)
+        pack_dir, project_id, kind=kind, world=world, target=target, progress=progress, **p), project_id)
 
 
 @api("POST", "/api/remove")
 @_guarded
 def post_remove(query, body):
     kind = _kind(body)
-    pack_dir, _p = _pack()
-    mods.remove_content(pack_dir, str(body.get("file", "")), kind=kind)
+    pack_dir, p = _pack()
+    mods.remove_content(pack_dir, str(body.get("file", "")), kind=kind, loader=p["loader"])
     return {"ok": True}
 
 
@@ -152,6 +171,19 @@ def post_install_modpack(query, body):
         pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress)
         packs_api.select(pack["folder"])
     return _background("Getting the modpack…", work)
+
+
+@api("POST", "/api/open-folder")
+@_guarded
+def post_open_folder(query, body):
+    which = str(body.get("which", ""))
+    if which not in FOLDERS_YOU_CAN_OPEN:
+        raise ValueError("That folder can't be opened")
+    pack_dir, _p = _pack()
+    folder = pack_dir / which
+    folder.mkdir(parents=True, exist_ok=True)
+    OPEN_FOLDER(folder)
+    return {"ok": True}
 
 
 @api("POST", "/api/task/dismiss")

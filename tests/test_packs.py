@@ -155,3 +155,10 @@ class FinalReviewPackTests(unittest.TestCase):
                 packs.delete_pack(self.g, p["folder"])
         self.assertIn("in use", str(cm.exception))
         self.assertIsNotNone(packs.get_pack(self.g, p["folder"]))
+
+
+class VanillaPackTests(unittest.TestCase):
+    def test_create_vanilla_pack(self):
+        g = Path(tempfile.mkdtemp())
+        p = packs.create_pack(g, "Plain", "1.21.1", "vanilla", "1.21.1")
+        self.assertEqual(p["loader"], "vanilla")

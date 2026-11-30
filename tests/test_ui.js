@@ -36,6 +36,8 @@ let PACKS = null;
 let BROWSES = [];
 const EXTRA_INSTALLED = [];
 let SHADER = { installed: true, mod: 'iris' };
+let WORLDGEN = false;
+const VANILLA = { folder: 'plain', name: 'Plain', mc_version: '1.21.1', loader: 'vanilla', loader_version: '1.21.1' };
 function packsBody() {
   return PACKS || { selected: 'survival', packs: [
     { folder: 'survival', name: 'Survival+', mc_version: '1.21.1', loader: 'fabric' },
@@ -59,7 +61,7 @@ async function withPage(apiState, fn) {
     if (u.pathname === '/api/packs' && req.method() === 'GET') return json(packsBody());
     if (u.pathname === '/api/versions') return json({ versions: ['26.3', '1.21.1', '1.12.2'] });
     if (u.pathname === '/api/loaders') return json({ loaders: u.searchParams.get('mc') === '1.12.2'
-      ? { fabric: null, neoforge: null, forge: '14.23.5.2859' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1' } });
+      ? { fabric: null, neoforge: null, forge: '14.23.5.2859', vanilla: '1.12.2' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1', vanilla: '1.21.1' } });
     if (u.pathname === '/api/packs' && req.method() === 'POST') return json({ pack: { folder: 'new', name: 'New' } });
     if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
     if (u.pathname === '/api/installed') {
@@ -69,7 +71,7 @@ async function withPage(apiState, fn) {
     if (u.pathname === '/api/browse') {
       BROWSES.push(Object.fromEntries(u.searchParams));
       return json({ hits: [{ project_id: 'P1', title: 'Iris Shaders', description: 'shaders', icon_url: null,
-        downloads: 41234567, follows: 1, installed: EXTRA_INSTALLED.length > 0 }], total: 600, page: Number(u.searchParams.get('page') || 1), pages: 30 });
+        downloads: 41234567, follows: 1, installed: EXTRA_INSTALLED.length > 0, worldgen: WORLDGEN }], total: 600, page: Number(u.searchParams.get('page') || 1), pages: 30 });
     }
     if (u.pathname === '/api/remove') { EXTRA_INSTALLED.length = 0; return json({ ok: true }); }
     if (u.pathname === '/api/shader-support') return json(SHADER);
@@ -327,6 +329,60 @@ const tests = {
       await page.getByText('Getting the modpack… (0 of 1) · 12.4 MB').waitFor({ timeout: 3000 });
     });
   },
+  async 'new pack can be vanilla'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('button', { name: '+ New' }).click();
+      await page.locator('#new-version').selectOption('1.12.2');
+      await page.waitForFunction(() => !document.querySelector('[data-loader=vanilla]').disabled, null, { timeout: 3000 });
+      await page.locator('[data-loader=vanilla]').click();
+      await page.locator('#new-name').fill('Plain old');
+      await page.getByRole('button', { name: 'Create' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs').body, { name: 'Plain old', mc_version: '1.12.2', loader: 'vanilla' });
+    });
+  },
+  async 'vanilla pack hides mods tab and opens resource packs'() {
+    await withPage(state({ pack: VANILLA }), async (page) => {
+      await page.waitForTimeout(800);
+      assert.ok(await page.getByRole('tab', { name: 'Mods' }).isHidden());
+      assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).kind, 'resourcepack');
+    });
+  },
+  async 'vanilla data packs: new world or existing world, show files'() {
+    WORLDGEN = true;
+    try {
+      await withPage(state({ pack: VANILLA }), async (page, posts) => {
+        await page.getByRole('tab', { name: 'Data packs' }).click();
+        await page.getByText('Create World → More → Data Packs').waitFor({ timeout: 3000 });
+        await page.getByText('Terrain pack — best used in a new world').waitFor({ timeout: 3000 });
+        await page.getByRole('button', { name: 'Use in a new world' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'new' });
+        await page.getByRole('button', { name: 'Add to a world…' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'world' });
+        await page.getByRole('button', { name: 'Show files' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/open-folder').body, { which: 'new-world-datapacks' });
+      });
+      await withPage(state({ pack: VANILLA }), async (page, posts, setState) => {
+        await page.getByRole('tab', { name: 'Data packs' }).click();
+        await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
+        setState(state({ pack: VANILLA, task: { seq: 9, active: false, label: '', done: 0, total: 1, error: null,
+          needs_world: { project_id: 'P1', worlds: ['W1'] } } }));
+        await page.getByText("Terrain packs only change chunks you haven't explored yet").waitFor({ timeout: 3000 });
+      });
+    } finally { WORLDGEN = false; }
+  },
+  async 'vanilla shaders note'() {
+    SHADER = { installed: true, mod: null, vanilla: true };
+    try {
+      await withPage(state({ pack: VANILLA }), async (page) => {
+        await page.getByRole('tab', { name: 'Shaders' }).click();
+        await page.getByText('Options → Resource Packs').waitFor({ timeout: 3000 });
+      });
+    } finally { SHADER = { installed: true, mod: 'iris' }; }
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });
@@ -340,7 +396,7 @@ const tests = {
   try {
     await waitForServer();
     for (const [name, fn] of Object.entries(tests)) {
-      try { await fn(); console.log('ok   ', name); } catch (e) { failed++; console.log('FAIL ', name, '\n     ', e.message.split('\n')[0]); }
+      try { await fn(); console.log('ok   ', name); } catch (e) { failed++; console.log('FAIL ', name, '\n     ', e.message.split('\n').slice(0, 4).join(' / ')); }
     }
   } finally {
     srv.kill();

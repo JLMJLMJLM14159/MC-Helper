@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-LOADERS = ("fabric", "neoforge", "forge")
+LOADERS = ("fabric", "neoforge", "forge", "vanilla")
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 LEGACY_FOLDER = "1.21.1-fabric"
 # Everything in game/ that belongs to PortableMC's shared main dir; anything else in

@@ -57,6 +57,21 @@ most popular, pick a sort, and use the page numbers to see everything.
   ask which world to put it in.
 - A progress bar shows downloads (counted in files, not megabytes).
 
+VANILLA MODPACKS
+----------------
+"+ New" -> Vanilla: plain Minecraft, any release. No mods, but:
+- Resource packs work as usual.
+- Shaders: only "vanilla shaders" (built from resource packs, Minecraft 1.17+).
+  They go in resourcepacks\ - turn them on in Options -> Resource Packs.
+  Shader packs like BSL or Complementary need Iris, which is a mod.
+- Data packs (Minecraft 1.13+), two choices:
+  * "Use in a new world": saved in new-world-datapacks\. Click "Show files",
+    then in Minecraft: Create World -> More -> Data Packs, and drag the files
+    onto that screen. Use this for terrain packs (like Terralith) so the whole
+    world is generated with them.
+  * "Add to a world...": puts it straight into an existing world. Terrain packs
+    only change chunks you haven't explored yet.
+
 FIND A MODPACK
 --------------
 The last tab searches Modrinth modpacks (Fabric, NeoForge, Forge). Installing

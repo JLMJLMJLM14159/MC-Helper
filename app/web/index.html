@@ -110,6 +110,7 @@
         <button data-loader="fabric">Fabric</button>
         <button data-loader="neoforge">NeoForge</button>
         <button data-loader="forge">Forge</button>
+        <button data-loader="vanilla">Vanilla</button>
         <span id="loader-note" class="muted"></span>
       </div>
       <div class="row">
@@ -139,8 +140,14 @@
       <div id="task-label" class="muted"></div>
       <div class="bar" style="max-width: none;"><div></div></div>
     </div>
+    <div id="dp-note" class="banner warn" hidden>
+      Vanilla adds data packs when you create a world: <b>Create World → More → Data Packs</b>, then drag
+      these files onto that screen. <button id="show-files">Show files</button>
+    </div>
     <div id="world-picker" class="banner warn" hidden>
-      <p style="margin: 0 0 8px;">This data pack can't be added to every world in this modpack. Pick a world:</p>
+      <p style="margin: 0 0 8px;">Pick the world to add this data pack to:</p>
+      <p id="world-warning" style="margin: 0 0 8px;" hidden><b>Terrain packs only change chunks you haven't explored yet.</b>
+        For terrain, "Use in a new world" is better.</p>
       <div class="row">
         <select id="world-select" aria-label="World"></select>
         <button id="world-install" class="primary">Install into this world</button>
@@ -181,7 +188,9 @@ let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
 let packList = [];
 let newLoader = null;
-const LOADER_NAMES = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge' };
+const LOADER_NAMES = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', vanilla: 'Vanilla' };
+const isVanilla = () => !!(state.pack && state.pack.loader === 'vanilla');
+const worldgenIds = new Set();  // results tagged "worldgen" (terrain data packs)
 const packLabel = (p) => `${p.name} (${p.mc_version} · ${LOADER_NAMES[p.loader] || p.loader})`;
 
 async function call(method, path, body) {
@@ -218,6 +227,7 @@ function render() {
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
   $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
   for (const id of ['pack-dup', 'pack-rename']) $(id).disabled = !pack;
+  document.querySelector('[role=tab][data-kind=mod]').hidden = isVanilla();
   $('pack-delete').disabled = !pack || !!state.busy;
   $('pack').disabled = !packList.length || !!state.busy;
   $('no-ext').hidden = !!state.extension_connected;
@@ -265,7 +275,7 @@ async function poll() {
     $('results-note').textContent = '';
     $('pager').replaceChildren();
     modsLoadedFor = ready ? folder : null;
-    if (ready) { page = 1; refreshContent(); }
+    if (ready) { page = 1; selectTab(kind === 'mod' && isVanilla() ? 'resourcepack' : kind); }
   }
   if (!folder) { $('mods').replaceChildren(); $('mods-note').textContent = ''; $('update-all').hidden = true; }
 }
@@ -413,9 +423,11 @@ function fmtTransfer(b) {
 const fmtCount = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
 function selectTab(k) {
+  if (k === 'mod' && isVanilla()) k = 'resourcepack';
   kind = k;
   document.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.kind === k)));
-  $('installed-title').textContent = `Installed ${KIND_TITLES[k].toLowerCase()}`;
+  $('installed-title').textContent = k === 'datapack' && isVanilla() ? 'Ready for new worlds' : `Installed ${KIND_TITLES[k].toLowerCase()}`;
+  $('dp-note').hidden = !(k === 'datapack' && isVanilla());
   for (const id of ['installed-head', 'mods', 'mods-note']) $(id).hidden = k === 'modpack';
   page = 1;
   refreshContent();
@@ -436,6 +448,12 @@ async function loadShaderBanner() {
   if (kind !== 'shader') { banner.hidden = true; return; }
   try {
     const s = await call('GET', '/api/shader-support');
+    if (s.vanilla) {
+      banner.hidden = false;
+      banner.textContent = 'Vanilla can\'t run shader packs like BSL or Complementary (those need Iris, a mod). '
+        + 'These are vanilla shaders: they install as resource packs, so turn them on in Options → Resource Packs.';
+      return;
+    }
     if (s.installed) { banner.hidden = true; return; }
     banner.hidden = false;
     banner.replaceChildren();
@@ -526,6 +544,20 @@ async function search(p = 1) {
     const list = $('results');
     list.replaceChildren();
     for (const r of res.hits) {
+      if (r.worldgen) worldgenIds.add(r.project_id);
+      if (k === 'datapack' && isVanilla()) {
+        const sub = el('div', { class: 'sub' }, r.description);
+        const extra = r.worldgen ? el('div', { class: 'sub badge up' }, 'Terrain pack — best used in a new world') : null;
+        const toNew = el('button', {}, r.installed ? 'In new-world folder' : 'Use in a new world');
+        if (r.installed) toNew.disabled = true;
+        toNew.addEventListener('click', () => { toNew.disabled = true; contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'new' }); });
+        const toWorld = el('button', {}, 'Add to a world…');
+        toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world' }));
+        list.append(el('li', { class: 'mod' }, icon(r.icon_url),
+          el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), sub, extra),
+          el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld));
+        continue;
+      }
       const btn = el('button', {}, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
       if (r.installed && k !== 'modpack') btn.disabled = true;
       btn.addEventListener('click', () => {
@@ -567,6 +599,7 @@ function renderTask() {
     if ($('world-picker').hidden) {
       $('world-select').replaceChildren(...nw.worlds.map((w) => el('option', { value: w }, w)));
       $('world-install').disabled = !nw.worlds.length;
+      $('world-warning').hidden = !worldgenIds.has(nw.project_id);
       if (!nw.worlds.length) $('world-select').replaceChildren(el('option', {}, 'Play this modpack once to create a world first'));
       $('world-picker').hidden = false;
       $('world-install').onclick = () => contentAction('POST', '/api/install', { kind: 'datapack', project_id: nw.project_id, world: $('world-select').value });
@@ -580,6 +613,7 @@ function renderTask() {
     refreshContent();
   }
 }
+$('show-files').addEventListener('click', () => contentAction('POST', '/api/open-folder', { which: 'new-world-datapacks' }));
 $('world-cancel').addEventListener('click', async () => {
   $('world-picker').hidden = true;
   try { await call('POST', '/api/task/dismiss'); } catch (_) {}

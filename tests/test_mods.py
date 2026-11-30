@@ -436,3 +436,89 @@ class ByteProgressTests(ModsApiTests):
         b = self.tasks.snapshot()["bytes"]
         self.assertEqual(b["done"], 3)  # b"SO1"
         self.assertEqual(b["total"], 3)
+
+
+class VanillaContentTests(unittest.TestCase):
+    V = {"mc_version": "1.21.1", "loader": "vanilla"}
+
+    def setUp(self):
+        self.pack = Path(tempfile.mkdtemp())
+        self.mr = FakeModrinth()
+        mods.SUBMIT = self.mr
+        self.mr.add("terra", "Terralith", "t1", "terralith.zip", b"T", loaders=("datapack", "fabric"), kind="datapack")
+        self.mr.add("nofog", "No Fog", "nf1", "nofog.zip", b"NF", loaders=("minecraft", "vanilla"), kind="shader")
+        self.mr.add("sodium", "Sodium", "so-1", "sodium-1.jar", b"SO1")
+
+    def test_datapack_defaults_to_new_world_folder(self):
+        r = mods.install_content(self.pack, "terra", kind="datapack", **self.V)
+        self.assertEqual(r["where"], "new-world")
+        self.assertTrue((self.pack / "new-world-datapacks" / "terralith.zip").is_file())
+        self.assertFalse((self.pack / "mods").exists())
+        listed = mods.list_installed(self.pack, kind="datapack", **self.V)
+        self.assertEqual([m["file"] for m in listed], ["terralith.zip"])
+        self.assertIn("terra", mods.installed_project_ids(self.pack, kind="datapack", loader="vanilla"))
+        mods.remove_content(self.pack, "terralith.zip", kind="datapack", loader="vanilla")
+        self.assertEqual(mods.list_installed(self.pack, kind="datapack", **self.V), [])
+
+    def test_datapack_into_existing_world(self):
+        with self.assertRaises(mods.NeedsWorld):
+            mods.install_content(self.pack, "terra", kind="datapack", target="world", **self.V)
+        (self.pack / "saves" / "W").mkdir(parents=True)
+        r = mods.install_content(self.pack, "terra", kind="datapack", target="world", world="W", **self.V)
+        self.assertEqual(r["where"], "world")
+        self.assertTrue((self.pack / "saves" / "W" / "datapacks" / "terralith.zip").is_file())
+
+    def test_no_mods_in_vanilla(self):
+        with self.assertRaises(mods.ModError) as cm:
+            mods.install_content(self.pack, "sodium", kind="mod", **self.V)
+        self.assertIn("can't have mods", str(cm.exception))
+
+    def test_vanilla_shaders_are_resource_packs(self):
+        r = mods.install_content(self.pack, "nofog", kind="shader", **self.V)
+        self.assertTrue((self.pack / "resourcepacks" / "nofog.zip").is_file())
+        mods.browse("", kind="shader", **self.V)
+        self.assertIn(["categories:vanilla"], self.mr.searches[-1]["facets"])
+        self.assertEqual(mods.shader_support(self.pack, **self.V), {"installed": True, "mod": None, "vanilla": True})
+
+    def test_browse_flags_worldgen(self):
+        self.mr.types["terra"] = "datapack"
+        orig = self.mr._answer
+
+        def answer(method, url, headers, body):
+            status, h, data = orig(method, url, headers, body)
+            if "/v2/search" in url:
+                d = json.loads(data)
+                for hit in d["hits"]:
+                    hit["categories"] = ["worldgen"] if hit["project_id"] == "terra" else []
+                data = json.dumps(d).encode()
+            return status, h, data
+        self.mr._answer = answer
+        hits = mods.browse("", kind="datapack", **self.V)["hits"]
+        self.assertTrue(hits[0]["worldgen"])
+
+
+class VanillaApiTests(ModsApiTests):
+    def test_vanilla_datapack_routes(self):
+        p = self.select_new(loader="vanilla")
+        d = self.g / "packs" / p["folder"]
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "target": "new"})
+        self.assertTrue((d / "new-world-datapacks" / "veins.zip").is_file())
+        status, listed = self.call("GET", "/api/installed", {"kind": "datapack"})
+        self.assertEqual([m["file"] for m in listed["items"]], ["veins.zip"])
+        status, _ = self.call("POST", "/api/remove", body={"kind": "datapack", "file": "veins.zip"})
+        self.assertEqual(status, 200)
+        self.assertFalse((d / "new-world-datapacks" / "veins.zip").exists())
+        (d / "saves" / "W").mkdir(parents=True)
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "target": "world"})
+        self.assertEqual(self.tasks.snapshot()["needs_world"]["worlds"], ["W"])
+
+    def test_open_new_world_folder(self):
+        p = self.select_new(loader="vanilla")
+        opened = []
+        self.mods_api.OPEN_FOLDER = lambda path: opened.append(path)
+        status, _ = self.call("POST", "/api/open-folder", body={"which": "new-world-datapacks"})
+        self.assertEqual(status, 200)
+        self.assertEqual(opened, [self.g / "packs" / p["folder"] / "new-world-datapacks"])
+        self.assertTrue(opened[0].is_dir())
+        status, _ = self.call("POST", "/api/open-folder", body={"which": "../.."})
+        self.assertEqual(status, 400)

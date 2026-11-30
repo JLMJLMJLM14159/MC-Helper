@@ -89,3 +89,22 @@ class LiveModrinth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.environ.get("LIVE") == "1", "live Modrinth")
+class LiveVanilla(unittest.TestCase):
+    def test_vanilla_datapack_and_shader(self):
+        mods.SUBMIT = None
+        g = Path(tempfile.mkdtemp())
+        pack = packs.create_pack(g, "Plain", "1.21.1", "vanilla", "1.21.1")
+        d = packs.pack_dir(g, pack["folder"])
+        V = dict(mc_version="1.21.1", loader="vanilla")
+        with NetWorker({}):
+            dp = mods.browse("", kind="datapack", **V)["hits"]
+            r = mods.install_content(d, "terralith", kind="datapack", **V)
+            sh = mods.browse("", kind="shader", **V)["hits"]
+            mods.install_content(d, sh[0]["project_id"], kind="shader", **V)
+        print("\n  worldgen-tagged on page 1:", sum(h["worldgen"] for h in dp), "| terralith →", r, "| shader:", sh[0]["title"])
+        self.assertEqual(r["where"], "new-world")
+        self.assertTrue(any(p.suffix == ".zip" for p in (d / "new-world-datapacks").iterdir()))
+        self.assertTrue(any((d / "resourcepacks").iterdir()))

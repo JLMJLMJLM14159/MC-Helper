@@ -225,9 +225,23 @@ class NeedsWorld(ModError):
         self.worlds = worlds
 
 
+NEW_WORLD_FOLDER = "new-world-datapacks"
+
+
 def _kind_loaders(kind: str, loader: str) -> List[str]:
+    if kind == "shader" and loader == "vanilla":
+        return ["vanilla"]  # core-shader resource packs; real shader packs need Iris/OptiFine
     return {"mod": [loader], "resourcepack": ["minecraft"], "shader": SHADER_LOADERS,
             "datapack": ["datapack"]}[kind]
+
+
+def _kind_folder(kind: str, loader: Optional[str]) -> str:
+    if loader == "vanilla":
+        if kind == "shader":
+            return "resourcepacks"
+        if kind == "datapack":
+            return NEW_WORLD_FOLDER
+    return KIND_FOLDERS[kind]
 
 
 def _check_kind(kind: str) -> None:
@@ -281,6 +295,8 @@ def browse(query: str, *, kind: str, mc_version: str, loader: str, sort: str = "
         facets.append([f"versions:{mc_version}"])
     if kind == "mod":
         facets.append([f"categories:{loader}"])
+    if kind == "shader" and loader == "vanilla":
+        facets.append(["categories:vanilla"])
     if kind == "modpack":
         facets.append(["categories:fabric", "categories:neoforge", "categories:forge"])
     res = _api("GET", "/search", {"query": query or "", "facets": json.dumps(facets), "index": sort,
@@ -288,6 +304,7 @@ def browse(query: str, *, kind: str, mc_version: str, loader: str, sort: str = "
     total = int(res.get("total_hits", 0))
     hits = [{"project_id": h["project_id"], "title": h["title"], "description": h.get("description", ""),
              "icon_url": h.get("icon_url"), "downloads": h.get("downloads", 0), "follows": h.get("follows", 0),
+             "worldgen": "worldgen" in (h.get("categories") or []),
              "installed": False} for h in res.get("hits", [])]
     return {"hits": hits, "total": total, "page": page, "pages": max(1, math.ceil(total / PAGE_SIZE))}
 
@@ -296,7 +313,7 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
     _check_kind(kind)
     if kind == "mod":
         return list_mods(pack_dir / "mods", mc_version=mc_version, loader=loader)
-    files = _files(pack_dir / KIND_FOLDERS[kind], KIND_EXTS[kind])
+    files = _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])
     if not files:
         return []
     by_hash = {_sha1_file(p): p.name for p in files}
@@ -326,10 +343,10 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
     return out
 
 
-def installed_project_ids(pack_dir: Path, *, kind: str) -> Set[str]:
+def installed_project_ids(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Set[str]:
     _check_kind(kind)
-    files = _files(pack_dir / KIND_FOLDERS[kind], KIND_EXTS[kind])
-    if kind == "datapack":  # data packs installed as mods count too
+    files = _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])
+    if kind == "datapack" and loader != "vanilla":  # data packs installed as mods count too
         files += _files(pack_dir / "mods", (".jar",))
     found = _lookup([_sha1_file(p) for p in files])
     return {v["project_id"] for v in found.values()}
@@ -340,11 +357,40 @@ def _worlds(pack_dir: Path) -> List[str]:
     return sorted(p.name for p in saves.iterdir() if p.is_dir()) if saves.is_dir() else []
 
 
+def _into_world(pack_dir: Path, file: dict, world: Optional[str], progress) -> dict:
+    if world is None:
+        raise NeedsWorld(_worlds(pack_dir))
+    if not world or world != os.path.basename(world) or world in (".", "..") \
+            or not (pack_dir / "saves" / world).is_dir():
+        raise ValueError(f"Not a world in this modpack: {world!r}")
+    name = _download_any(file, pack_dir / "saves" / world / "datapacks", KIND_EXTS["datapack"])
+    if progress:
+        progress(f"Installed {name}", 1, 1)
+    return {"added": [name], "where": "world"}
+
+
 def install_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: str, loader: str,
-                    world: Optional[str] = None, progress=None) -> dict:
-    """Install a mod / resource pack / shader / data pack into the pack folder."""
+                    world: Optional[str] = None, target: Optional[str] = None, progress=None) -> dict:
+    """Install a mod / resource pack / shader / data pack into the pack folder.
+
+    Vanilla data packs go to new-world-datapacks/ (target "new", default) to be dragged
+    into Create World, or into an existing world (target "world")."""
     _check_kind(kind)
     mods_dir = pack_dir / "mods"
+    if loader == "vanilla":
+        if kind == "mod":
+            raise ModError("Vanilla modpacks can't have mods — make a Fabric, NeoForge or Forge modpack for those")
+        if kind == "datapack":
+            versions = _versions(project_id, ["datapack"], mc_version)
+            if not versions:
+                raise ModError(f"No version of this data pack for Minecraft {mc_version}")
+            file = _primary_file(versions[0])
+            if target == "world" or world is not None:
+                return _into_world(pack_dir, file, world, progress)
+            name = _download_any(file, pack_dir / NEW_WORLD_FOLDER, KIND_EXTS[kind])
+            if progress:
+                progress(f"Installed {name}", 1, 1)
+            return {"added": [name], "where": "new-world"}
     if kind == "mod":
         return {"added": install(mods_dir, project_id, mc_version=mc_version, loader=loader,
                                  progress=progress), "where": "mods"}
@@ -382,17 +428,17 @@ def install_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: s
     versions = _versions(project_id, _kind_loaders(kind, loader), mc_version)
     if not versions:
         raise ModError(f"No version of this {KIND_NAMES[kind]} for Minecraft {mc_version}")
-    name = _download_any(_primary_file(versions[0]), pack_dir / KIND_FOLDERS[kind], KIND_EXTS[kind])
+    name = _download_any(_primary_file(versions[0]), pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])
     if progress:
         progress(f"Installed {name}", 1, 1)
     return {"added": [name], "where": KIND_FOLDERS[kind]}
 
 
-def remove_content(pack_dir: Path, file: str, *, kind: str) -> None:
+def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str] = None) -> None:
     _check_kind(kind)
     if kind == "mod":
         return remove(pack_dir / "mods", file)
-    folder = pack_dir / KIND_FOLDERS[kind]
+    folder = pack_dir / _kind_folder(kind, loader)
     if not file or file != os.path.basename(file) or "/" in file or "\\" in file \
             or os.path.splitext(file)[1].lower() not in KIND_EXTS[kind] or not (folder / file).is_file():
         raise ValueError(f"Not a {KIND_NAMES[kind]} file: {file!r}")
@@ -403,7 +449,7 @@ def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: st
     _check_kind(kind)
     if kind == "mod":
         return update_all(pack_dir / "mods", mc_version=mc_version, loader=loader, progress=progress)
-    folder = pack_dir / KIND_FOLDERS[kind]
+    folder = pack_dir / _kind_folder(kind, loader)
     pending = [m for m in list_installed(pack_dir, kind=kind, mc_version=mc_version, loader=loader) if m["update"]]
     for i, m in enumerate(pending, start=1):
         up = m["update"]
@@ -418,6 +464,8 @@ def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: st
 
 def shader_support(pack_dir: Path, *, mc_version: str, loader: str) -> dict:
     """Is a shader mod installed, and if not, which one could be (None = none available)?"""
+    if loader == "vanilla":
+        return {"installed": True, "mod": None, "vanilla": True}
     candidates = SHADER_MODS.get(loader, [])
     ids = {slug: _project_id(slug) for slug in candidates}
     installed = _installed_project_ids(pack_dir / "mods")

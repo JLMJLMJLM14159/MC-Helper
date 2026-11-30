@@ -6,9 +6,9 @@ from urllib.parse import quote
 
 import portablemc.http as pmc_http
 
-LOADERS = ("fabric", "neoforge", "forge")
-LOADER_NAMES = {"fabric": "Fabric", "neoforge": "NeoForge", "forge": "Forge"}
-FLOORS = {"fabric": (1, 14), "neoforge": (1, 20, 1), "forge": (1, 12, 2)}
+LOADERS = ("fabric", "neoforge", "forge", "vanilla")
+LOADER_NAMES = {"fabric": "Fabric", "neoforge": "NeoForge", "forge": "Forge", "vanilla": "Vanilla"}
+FLOORS = {"fabric": (1, 14), "neoforge": (1, 20, 1), "forge": (1, 12, 2), "vanilla": (0,)}
 
 MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 FABRIC_URL = "https://meta.fabricmc.net/v2/versions/loader/"
@@ -63,6 +63,9 @@ def resolve_loader_version(loader: str, mc: str) -> Optional[str]:
     if not v or v < FLOORS[loader]:
         return None
 
+    if loader == "vanilla":
+        return mc  # every release; nothing extra to install
+
     if loader == "fabric":
         data = _get_json(FABRIC_URL + quote(mc))
         if not data:
@@ -96,7 +99,7 @@ def available_loaders(mc: str) -> Dict[str, Optional[str]]:
 
 
 def make_version(pack: dict, main_dir: Path, work_dir: Path):
-    from portablemc.standard import Context
+    from portablemc.standard import Context, Version
     from portablemc.fabric import FabricVersion
     from portablemc.forge import ForgeVersion, _NeoForgeVersion
 
@@ -108,4 +111,6 @@ def make_version(pack: dict, main_dir: Path, work_dir: Path):
         return _NeoForgeVersion(lv, context=context)
     if loader == "forge":
         return ForgeVersion(f"{mc}-{lv}", context=context)
+    if loader == "vanilla":
+        return Version(mc, context=context)
     raise ValueError(f"Unknown loader: {loader}")

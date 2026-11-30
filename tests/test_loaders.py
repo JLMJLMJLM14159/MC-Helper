@@ -127,6 +127,10 @@ class LiveLoaderTests(unittest.TestCase):
         self.assertIn(env.main_class, ("cpw.mods.bootstraplauncher.BootstrapLauncher", "net.neoforged.fml.startup.Client"))
         self.assertTrue(any("21.1." in a for a in env.jvm_args + env.game_args), "must be NeoForge 21.1.x, not 21.10.x")
 
+    def test_vanilla_1_12_2(self):
+        env = self.install("1.12.2", "vanilla")
+        self.assertEqual(env.main_class, "net.minecraft.client.main.Main")
+
     def test_fabric_26_3(self):
         env = self.install("26.3", "fabric")
         self.assertIn("fabricmc", env.main_class)
@@ -134,3 +138,21 @@ class LiveLoaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VanillaLoaderTests(unittest.TestCase):
+    def test_vanilla_any_release_without_requests(self):
+        with FakeWorker({}) as w:
+            self.assertEqual(loaders.resolve_loader_version("vanilla", "1.8.9"), "1.8.9")
+            self.assertEqual(loaders.resolve_loader_version("vanilla", "26.3"), "26.3")
+        self.assertEqual(w.seen, [])
+        self.assertEqual(loaders.LOADER_NAMES["vanilla"], "Vanilla")
+
+    def test_make_vanilla_version(self):
+        from portablemc.standard import Version
+        from portablemc.fabric import FabricVersion
+        d = Path(tempfile.mkdtemp())
+        v = loaders.make_version({"mc_version": "1.21.1", "loader": "vanilla", "loader_version": "1.21.1"}, d, d / "p")
+        self.assertIs(type(v), Version)
+        self.assertEqual(v.version, "1.21.1")
+        self.assertEqual(v.context.work_dir, d / "p")
