@@ -346,6 +346,40 @@ def post_login_complete(query, body):
     return 200, {"ok": True}
 
 
+@api("GET", "/api/skin")
+def get_skin(query, body):
+    import skins
+    try:
+        return 200, skins.current()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
+@api("POST", "/api/skin")
+def post_skin(query, body):
+    import base64
+    import binascii
+    import skins
+    try:
+        png = base64.b64decode(str(body.get("png_b64", "")), validate=True)
+        skins.upload(png, str(body.get("variant", "classic")))
+        logbuf.add("helper", "Skin changed")
+        return 200, skins.current()
+    except (ValueError, binascii.Error) as e:
+        return 400, {"error": str(e)}
+
+
+@api("POST", "/api/skin/reset")
+def post_skin_reset(query, body):
+    import skins
+    try:
+        skins.reset()
+        logbuf.add("helper", "Skin reset to default")
+        return 200, skins.current()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
 @api("GET", "/api/crash")
 def get_crash(query, body):
     return 200, {"crash": STATE.get("crash"), "text": crash_report_text()}
