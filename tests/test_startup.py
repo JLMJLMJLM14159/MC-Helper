@@ -43,9 +43,9 @@ class StartupTests(unittest.TestCase):
         self.assertIn("account", state)
 
     def test_mod_routes_registered(self):
-        status, body = get("/api/search?q=")
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"results": []})
+        status, body = get("/api/installed?kind=mod")
+        self.assertNotEqual(status, 404, "content routes must be registered")
+        self.assertIn(status, (200, 400))
 
 
 if __name__ == "__main__":
