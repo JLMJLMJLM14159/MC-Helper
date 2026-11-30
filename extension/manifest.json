@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "MC Helper",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lets the MC Helper program on this computer download Minecraft, sign in and get mods through Firefox (and your VPN).",
   "browser_specific_settings": {
     "gecko": {
@@ -14,6 +14,8 @@
     }
   },
   "permissions": [
+    "webRequest",
+    "webRequestBlocking",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://login.live.com/*",

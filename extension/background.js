@@ -103,5 +103,23 @@ async function heartbeat() {
   }
 }
 
+// Firefox adds "Origin: moz-extension://…" to POSTs this extension makes. Microsoft's
+// token endpoint then treats the sign-in as a browser app and refuses it ("Cross-origin
+// token redemption is permitted only for the 'Single-Page Application' client-type").
+// Remove Origin from our own requests only, so they look like a desktop app's.
+function stripOrigin(details) {
+  const ours = browser.runtime.getURL('');
+  if (!String(details.originUrl || details.documentUrl || '').startsWith(ours)) return {};
+  return { requestHeaders: details.requestHeaders.filter((h) => h.name.toLowerCase() !== 'origin') };
+}
+
+if (typeof browser !== 'undefined' && browser.webRequest) {
+  browser.webRequest.onBeforeSendHeaders.addListener(
+    stripOrigin,
+    { urls: ALLOWED_HOSTS.map((h) => `https://${h}/*`) },
+    ['blocking', 'requestHeaders'],
+  );
+}
+
 heartbeat();
 for (let i = 0; i < WORKERS; i++) worker();
