@@ -307,3 +307,41 @@ class PackSettingsPlayTests(GameTestBase):
         stats = packs._read(d)["stats"]
         self.assertGreaterEqual(stats["play_seconds"], 1)
         self.assertIsNotNone(stats["last_played"])
+
+
+class CrashPlayTests(GameTestBase):
+    def test_crash_after_play_is_reported(self):
+        import packs, time as _t, os
+        game.RELAY_CONNECTED = lambda: True
+        PlayTests._store_session(self, {})
+        folder = config.load_config(game.CONFIG_PATH)["pack"]
+        work = packs.pack_dir(game.GAME_DIR, folder)
+        (work / "mods" / "create-0.5.jar").write_bytes(b"x")
+
+        class FakeEnv:
+            jvm_args = []
+            def run(self, runner=None):
+                (work / "crash-reports").mkdir(exist_ok=True)
+                r = work / "crash-reports" / "crash-2026-client.txt"
+                r.write_text("Description: Mod loading error has occurred\n\njava.lang.Exception: boom\nSuspected Mod:\n\tCreate (create), Version: 0.5\n")
+                runner.exit_code = 1
+
+        class FakeVersion:
+            auth_session = None
+            resolution = None
+            def install(self, watcher=None):
+                return FakeEnv()
+
+        orig_v = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: True
+        game.make_version = lambda pack, work_dir: FakeVersion()
+        try:
+            game.play()
+        finally:
+            MicrosoftAuthSession.validate = orig_v
+        c = game.STATE["crash"]
+        self.assertEqual(c["summary"], "Mod loading error has occurred")
+        self.assertEqual(c["suspects"], [{"id": "create", "file": "create-0.5.jar"}])
+        self.assertEqual(c["file"], "crash-2026-client.txt")
+        self.assertIn("crashed", game.STATE["status"].lower())
+        self.assertIn("boom", game.crash_report_text())

@@ -36,7 +36,40 @@ STATE: dict = {}
 
 def reset_state() -> None:
     STATE.clear()
-    STATE.update(busy=False, status="", progress=None, error=None)
+    STATE.update(busy=False, status="", progress=None, error=None, crash=None)
+
+
+_crash_path = [None]
+
+
+def crash_report_text() -> str:
+    p = _crash_path[0]
+    try:
+        return p.read_text(encoding="utf-8", errors="replace") if p else ""
+    except OSError:
+        return ""
+
+
+def _check_crash(work_dir: Path, started: float, exit_code) -> None:
+    import crash
+    report = crash.find_report(work_dir, started)
+    if report is None and exit_code in (0, None):
+        _crash_path[0] = None
+        _set(status=f"Minecraft closed ({work_dir.name})", crash=None)
+        return
+    if report is not None:
+        _crash_path[0] = report
+        info = crash.parse(report.read_text(encoding="utf-8", errors="replace"))
+    else:
+        _crash_path[0] = None
+        tail = [l["text"] for l in logbuf.since(0) if l["source"] == "game"][-200:]
+        info = crash.parse("\n".join(tail))
+    found = crash.match_files(info["mod_ids"], work_dir / "mods")
+    suspects = [{"id": m, "file": found.get(m)} for m in info["mod_ids"]]
+    _set(status="Minecraft crashed — see the crash details",
+         crash={"file": report.name if report else None, "summary": info["summary"], "error": info["error"],
+                "suspects": suspects, "exit_code": exit_code})
+    logbuf.add("helper", f"Minecraft crashed: {info['summary'] or info['error'] or 'exit code ' + str(exit_code)}", "error")
 
 
 reset_state()
@@ -63,6 +96,8 @@ class LogRunner(StandardRunner):
         return subprocess.Popen(args, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding="utf-8", errors="replace", bufsize=1)
 
+    exit_code = 0
+
     def process_wait(self, process) -> None:
         try:
             for line in process.stdout:
@@ -70,6 +105,7 @@ class LogRunner(StandardRunner):
                 print(line)
                 logbuf.add("game", line, "error" if "/ERROR]" in line or "Exception" in line else "info")
             process.wait()
+            self.exit_code = process.returncode
         except KeyboardInterrupt:
             process.kill()
             process.wait()
@@ -208,7 +244,7 @@ def play() -> None:
     with _lock:
         if STATE["busy"]:
             return
-        STATE.update(busy=True, error=None, progress=None, status="Starting…")
+        STATE.update(busy=True, error=None, progress=None, status="Starting…", crash=None)
     RUN(_play)
 
 
@@ -255,14 +291,17 @@ def _play() -> None:
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
         started = time.time()
+        runner = LogRunner()
         try:
-            env.run(LogRunner())
+            env.run(runner)
         finally:
             try:
                 packs_api.packs.add_play_time(GAME_DIR, _folder, time.time() - started)
             except (OSError, ValueError):
                 pass
-        _set(status=f"Minecraft closed ({pack['name']})")
+        _check_crash(work_dir, started - 1, runner.exit_code)
+        if not STATE.get("crash"):
+            _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:
         if not RELAY_CONNECTED():
             msg = relay.NOT_CONNECTED_MSG
@@ -305,6 +344,11 @@ def post_login(query, body):
 def post_login_complete(query, body):
     LOGIN.complete(str(body.get("pasted", "")))
     return 200, {"ok": True}
+
+
+@api("GET", "/api/crash")
+def get_crash(query, body):
+    return 200, {"crash": STATE.get("crash"), "text": crash_report_text()}
 
 
 @api("POST", "/api/play")
