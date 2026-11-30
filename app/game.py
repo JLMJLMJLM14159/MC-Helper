@@ -146,11 +146,18 @@ def _friendly(e: Exception, prefix: str) -> str:
 
 
 class _Progress(Watcher):
-    def __init__(self) -> None:
+    def __init__(self, loader_name: str = "Minecraft") -> None:
         self.total = 0
+        self.loader_name = loader_name
 
     def handle(self, event) -> None:
-        if isinstance(event, VersionLoadingEvent):
+        from portablemc.forge import ForgeInstallerDownloadEvent, ForgeProcessorProgressEvent
+        if isinstance(event, ForgeInstallerDownloadEvent):
+            _set(status=f"Getting the {self.loader_name} installer…", progress=None)
+        elif isinstance(event, ForgeProcessorProgressEvent):
+            _set(status=f"Setting up {self.loader_name} — step {event.index} of {event.total}",
+                 progress=event.index / max(event.total, 1))
+        elif isinstance(event, VersionLoadingEvent):
             _set(status=f"Preparing Minecraft {event.version}…")
         elif isinstance(event, DownloadStartEvent):
             self.total = event.entries_count
@@ -206,7 +213,7 @@ def _play() -> None:
                 return
         version = make_version(pack, work_dir)
         version.auth_session = sess
-        env = version.install(watcher=_Progress())
+        env = version.install(watcher=_Progress(loaders.LOADER_NAMES.get(pack["loader"], "Minecraft")))
         memory = config.load_config(CONFIG_PATH).get("memory") or "4G"
         env.jvm_args.insert(0, f"-Xmx{memory}")
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)

@@ -120,6 +120,8 @@ class ForgeVersion(Version):
             "1.7.2":    ["-mc172"],
         }.get(game_version, [])
 
+        watcher.handle(ForgeInstallerDownloadEvent())  # mc-helper patch
+
         # Iterate suffix and find the first install JAR that works.
         install_jar = None
         original_version = self._forge_installer_spec.version
@@ -338,7 +340,10 @@ class ForgeVersion(Version):
                 txt = txt[1:-1]
             return txt
 
-        for processor in info.processors:
+        for proc_index, processor in enumerate(info.processors, start=1):
+
+            # mc-helper patch: step-by-step progress for the page.
+            watcher.handle(ForgeProcessorProgressEvent(proc_index, len(info.processors), ""))
 
             # mc-helper patch: Mojang mappings are downloaded through the relay (Firefox)
             # instead of by the processor's own Java networking, which would bypass it.
@@ -487,6 +492,20 @@ class ForgeResolveEvent:
         self.forge_version = forge_version
         self.alias = alias
         self._api = _api
+
+class ForgeInstallerDownloadEvent:
+    """mc-helper patch: the (Neo)Forge installer is being downloaded."""
+    __slots__ = tuple()
+
+
+class ForgeProcessorProgressEvent:
+    """mc-helper patch: install step `index` of `total` is starting."""
+    __slots__ = "index", "total", "task"
+    def __init__(self, index: int, total: int, task: str) -> None:
+        self.index = index
+        self.total = total
+        self.task = task
+
 
 class ForgePostProcessingEvent:
     """Event triggered when a post processing task is starting.

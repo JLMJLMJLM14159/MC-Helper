@@ -229,3 +229,27 @@ class ModsApiTests(unittest.TestCase):
         status, body = self.call("POST", "/api/install", body={"project_id": "old"})
         self.assertEqual(status, 400)
         self.assertIn("1.21.1", body["error"])
+
+
+class ProgressTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.mr = FakeModrinth()
+        mods.SUBMIT = self.mr
+        self.mr.add("api", "Fabric API", "api-1", "fabric-api-1.jar", b"API1")
+        self.mr.add("sodium", "Sodium", "so-1", "sodium-1.jar", b"SO1", deps=["api"])
+        self.calls = []
+
+    def cb(self, label, done, total):
+        self.calls.append((label, done, total))
+
+    def test_install_reports_each_file(self):
+        mods.install(self.dir, "sodium", progress=self.cb, **P)
+        self.assertEqual(self.calls[-1][1:], (2, 2))
+        self.assertTrue(any("Fabric API" in c[0] or "fabric-api" in c[0] for c in self.calls))
+
+    def test_update_all_reports_each_update(self):
+        mods.install(self.dir, "sodium", **P)
+        self.mr.add("sodium", "Sodium", "so-2", "sodium-2.jar", b"SO2", deps=["api"])
+        mods.update_all(self.dir, progress=self.cb, **P)
+        self.assertEqual(self.calls[-1], ("Updating Sodium…", 1, 1))

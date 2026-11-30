@@ -140,10 +140,15 @@ def search(query: str, *, mc_version: str, loader: str) -> List[dict]:
 
 
 def install(mods_dir: Path, project_id: str, *, mc_version: str, loader: str,
-            _seen: Optional[Set[str]] = None, _installed: Optional[Set[str]] = None) -> List[str]:
-    """Install the newest version of a project for this pack, plus its required dependencies."""
+            progress=None, _seen: Optional[Set[str]] = None, _installed: Optional[Set[str]] = None,
+            _count: Optional[dict] = None) -> List[str]:
+    """Install the newest version of a project for this pack, plus its required dependencies.
+
+    progress(label, done, total) is called after each file; total grows as dependencies
+    are discovered."""
     if _installed is None:
         _installed = _installed_project_ids(mods_dir)
+    count = _count if _count is not None else {"done": 0, "total": 1}
     seen = _seen if _seen is not None else set()
     if project_id in _installed or project_id in seen:
         return []
@@ -153,12 +158,19 @@ def install(mods_dir: Path, project_id: str, *, mc_version: str, loader: str,
     if not versions:
         raise ModError(f"No version of this mod for Minecraft {mc_version} with {LOADER_NAMES.get(loader, loader)}")
     version = versions[0]
-    added = [_download(_primary_file(version), mods_dir)]
+    file = _primary_file(version)
+    added = [_download(file, mods_dir)]
     _installed.add(project_id)
-    for dep in version.get("dependencies") or []:
-        if dep.get("dependency_type") == "required" and dep.get("project_id"):
-            added += install(mods_dir, dep["project_id"], mc_version=mc_version, loader=loader,
-                             _seen=seen, _installed=_installed)
+    count["done"] += 1
+    deps = [d["project_id"] for d in version.get("dependencies") or []
+            if d.get("dependency_type") == "required" and d.get("project_id")
+            and d["project_id"] not in _installed and d["project_id"] not in seen]
+    count["total"] += len(deps)
+    if progress:
+        progress(f"Installed {version.get('name') or file['filename']}", count["done"], count["total"])
+    for dep in deps:
+        added += install(mods_dir, dep, mc_version=mc_version, loader=loader, progress=progress,
+                         _seen=seen, _installed=_installed, _count=count)
     return added
 
 
@@ -168,15 +180,16 @@ def remove(mods_dir: Path, file: str) -> None:
     (mods_dir / file).unlink()
 
 
-def update_all(mods_dir: Path, *, mc_version: str, loader: str) -> int:
+def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None) -> int:
     count = 0
-    for m in list_mods(mods_dir, mc_version=mc_version, loader=loader):
+    pending = [m for m in list_mods(mods_dir, mc_version=mc_version, loader=loader) if m["update"]]
+    for m in pending:
         up = m["update"]
-        if not up:
-            continue
         new_name = _download({"url": up["file_url"], "filename": up["filename"],
                               "hashes": {"sha1": up["sha1"]} if up["sha1"] else {}}, mods_dir)
         if new_name != m["file"]:
             (mods_dir / m["file"]).unlink(missing_ok=True)
         count += 1
+        if progress:
+            progress(f"Updating {m['title']}…", count, len(pending))
     return count

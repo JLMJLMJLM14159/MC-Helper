@@ -244,3 +244,14 @@ class FinalReviewGameTests(GameTestBase):
         self.assertIn("500 files", game.STATE["error"])
         self.assertNotIn("DownloadEntry", game.STATE["error"])
         self.assertLess(len(game.STATE["error"]), 200)
+
+
+class LoaderProgressTests(GameTestBase):
+    def test_forge_steps_show_on_bar(self):
+        from portablemc.forge import ForgeProcessorProgressEvent, ForgeInstallerDownloadEvent
+        w = game._Progress("NeoForge")
+        w.handle(ForgeInstallerDownloadEvent())
+        self.assertEqual(game.STATE["status"], "Getting the NeoForge installer…")
+        w.handle(ForgeProcessorProgressEvent(3, 8, "patch_binary"))
+        self.assertEqual(game.STATE["status"], "Setting up NeoForge — step 3 of 8")
+        self.assertAlmostEqual(game.STATE["progress"], 3 / 8)

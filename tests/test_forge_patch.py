@@ -34,9 +34,18 @@ class ForgePatchTests(unittest.TestCase):
 
     def test_mojmaps_downloaded_through_relay_not_java(self):
         v, info, out, d = self.make()
+        events = []
+
+        class W(Watcher):
+            def handle(self, e):
+                events.append(e)
+
         with FakeWorker({MAPPINGS_URL: (200, b"mappings!")}) as w, \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("java must not run")):
-            v._finalize_forge_internal(Watcher())
+            v._finalize_forge_internal(W())
+        from portablemc.forge import ForgeProcessorProgressEvent
+        steps = [(e.index, e.total) for e in events if isinstance(e, ForgeProcessorProgressEvent)]
+        self.assertEqual(steps, [(1, 1)])
         self.assertEqual(out.read_bytes(), b"mappings!")
         self.assertEqual([j["url"] for j in w.seen], [MAPPINGS_URL])
 
