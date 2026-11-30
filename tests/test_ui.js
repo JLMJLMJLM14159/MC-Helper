@@ -10,8 +10,9 @@ const URL = 'http://127.0.0.1:7878/';
 
 function state(over = {}) {
   return {
-    extension_connected: true, mc_version: '1.21.1', busy: false, status: '', progress: null,
-    error: null, account: { username: 'Steve' }, signing_in: false, ...over,
+    extension_connected: true, busy: false, status: '', progress: null,
+    error: null, account: { username: 'Steve' }, signing_in: false,
+    pack: { folder: 'survival', name: 'Survival+', mc_version: '1.21.1', loader: 'fabric', loader_version: '0.16.9' }, ...over,
   };
 }
 
@@ -31,6 +32,13 @@ async function waitForServer() {
   throw new Error('server did not start');
 }
 
+let PACKS = null;
+function packsBody() {
+  return PACKS || { selected: 'survival', packs: [
+    { folder: 'survival', name: 'Survival+', mc_version: '1.21.1', loader: 'fabric' },
+    { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' }] };
+}
+
 async function withPage(apiState, fn) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
@@ -44,13 +52,21 @@ async function withPage(apiState, fn) {
     if (req.method() === 'POST') posts.push({ path: u.pathname, body: req.postDataJSON() });
     const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
     if (u.pathname === '/api/state') return json(current);
+    if (u.pathname === '/api/packs' && req.method() === 'GET') return json(packsBody());
+    if (u.pathname === '/api/versions') return json({ versions: ['26.3', '1.21.1', '1.12.2'] });
+    if (u.pathname === '/api/loaders') return json({ loaders: u.searchParams.get('mc') === '1.12.2'
+      ? { fabric: null, neoforge: null, forge: '14.23.5.2859' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1' } });
+    if (u.pathname === '/api/packs' && req.method() === 'POST') return json({ pack: { folder: 'new', name: 'New' } });
     if (u.pathname === '/api/mods') return json(MODS);
     if (u.pathname === '/api/search') return json({ results: [{ project_id: 'P1', title: 'Iris Shaders', description: 'shaders', icon_url: null, installed: false }] });
     if (u.pathname === '/api/login') return json({ auth_url: 'https://login.live.com/oauth20_authorize.srf?x=1' });
     if (u.pathname === '/api/install') return json({ added: ['iris.jar'] });
     return json({ ok: true });
   });
-  await page.addInitScript(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+  await page.addInitScript(() => {
+    window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; };
+    window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return true; };
+  });
   await page.goto(URL);
   try {
     await fn(page, posts, (s) => { current = s; });
@@ -68,7 +84,7 @@ const tests = {
   async 'shows signed-in name and version'() {
     await withPage(state(), async (page) => {
       await page.getByText('Steve').waitFor({ timeout: 3000 });
-      await page.getByText('1.21.1').first().waitFor({ timeout: 3000 });
+      await page.getByText('Survival+').first().waitFor({ timeout: 3000 });
     });
   },
   async 'lists mods with update badge and unknown mod'() {
@@ -103,12 +119,61 @@ const tests = {
   },
   async 'search then install'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByPlaceholder(/Search Modrinth/).fill('iris');
-      await page.getByPlaceholder(/Search Modrinth/).press('Enter');
+      await page.locator('#q').fill('iris');
+      await page.locator('#q').press('Enter');
       await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Install' }).click();
       await page.waitForTimeout(300);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { project_id: 'P1' });
+    });
+  },
+  async 'pack selector lists packs and selects'() {
+    await withPage(state(), async (page, posts) => {
+      const sel = page.locator('#pack');
+      await page.waitForFunction(() => document.querySelectorAll('#pack option').length === 2, null, { timeout: 3000 });
+      assert.ok((await sel.textContent()).includes('Old Forge (1.12.2 · Forge)'));
+      await sel.selectOption('old');
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs/select').body, { folder: 'old' });
+      await page.getByRole('button', { name: /Play Survival\+/ }).waitFor({ timeout: 3000 });
+    });
+  },
+  async 'new pack form disables unavailable loaders and creates'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('button', { name: '+ New' }).click();
+      await page.locator('#new-version').selectOption('1.12.2');
+      await page.waitForFunction(() => document.querySelector('[data-loader=fabric]').disabled
+        && !document.querySelector('[data-loader=forge]').disabled, null, { timeout: 3000 });
+      await page.locator('[data-loader=forge]').click();
+      await page.locator('#new-name').fill('Old school');
+      await page.getByRole('button', { name: 'Create' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs').body, { name: 'Old school', mc_version: '1.12.2', loader: 'forge' });
+    });
+  },
+  async 'delete asks to confirm then posts'() {
+    await withPage(state(), async (page, posts) => {
+      await page.waitForFunction(() => document.querySelectorAll('#pack option').length === 2, null, { timeout: 3000 });
+      await page.getByRole('button', { name: 'Delete' }).click();
+      await page.waitForTimeout(300);
+      const confirms = await page.evaluate(() => window.__confirms);
+      assert.ok(confirms[0].includes('deleted-packs'), confirms[0]);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs/delete').body, { folder: 'survival' });
+    });
+  },
+  async 'no packs shows the create form and disables play'() {
+    PACKS = { selected: null, packs: [] };
+    try {
+      await withPage(state({ pack: null }), async (page) => {
+        await page.getByText('Create your first modpack').waitFor({ timeout: 3000 });
+        assert.ok(await page.locator('#new-name').isVisible());
+        assert.ok(await page.getByRole('button', { name: /Play/ }).isDisabled());
+      });
+    } finally { PACKS = null; }
+  },
+  async 'search placeholder follows the pack'() {
+    await withPage(state({ pack: { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' } }), async (page) => {
+      await page.getByPlaceholder('Search Modrinth (Forge, 1.12.2)…').waitFor({ timeout: 3000 });
     });
   },
   async 'errors are shown'() {
