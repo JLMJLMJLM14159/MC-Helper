@@ -25,7 +25,7 @@ def _open_folder(path) -> None:
 
 
 OPEN_FOLDER = _open_folder  # replaced in tests
-FOLDERS_YOU_CAN_OPEN = {"new-world-datapacks", "resourcepacks", "shaderpacks", "mods", "saves"}
+FOLDERS_YOU_CAN_OPEN = {"new-world-datapacks", "resourcepacks", "shaderpacks", "mods", "saves", "screenshots", "config"}
 _lock = threading.Lock()  # quick operations (list, remove) one at a time
 
 BUSY = "Another download is still running"
