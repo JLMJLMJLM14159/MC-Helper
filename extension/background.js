@@ -1,0 +1,97 @@
+// MC Helper — Firefox extension background script.
+//
+// Asks the local MC Helper program (127.0.0.1:7878) for internet requests to make,
+// makes them with fetch() — so they go through the browser's VPN — and sends the
+// answers back. Uses no extension-only APIs, so the same file also runs under Node
+// for testing.
+
+const SERVER = 'http://127.0.0.1:7878';
+const WORKERS = 6;
+
+// Only these sites can be fetched on the local program's behalf.
+const ALLOWED_HOSTS = [
+  'login.live.com',
+  'user.auth.xboxlive.com',
+  'xsts.auth.xboxlive.com',
+  'api.minecraftservices.com',
+  'piston-meta.mojang.com',
+  'piston-data.mojang.com',
+  'launchermeta.mojang.com',
+  'launcher.mojang.com',
+  'libraries.minecraft.net',
+  'resources.download.minecraft.net',
+  'meta.fabricmc.net',
+  'maven.fabricmc.net',
+  'api.modrinth.com',
+  'cdn.modrinth.com',
+];
+
+// Headers fetch() won't let us set (or that we shouldn't forward).
+const SKIP_HEADERS = new Set([
+  'user-agent', 'host', 'content-length', 'connection', 'accept-encoding',
+  'origin', 'referer', 'cookie',
+]);
+
+const LOCAL = { 'X-MC-Helper': '1' };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function decodeBase64(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function report(path, body, headers = {}) {
+  await fetch(SERVER + path, { method: 'POST', headers: { ...LOCAL, ...headers }, body, cache: 'no-store' });
+}
+
+async function handle(job) {
+  try {
+    const url = new URL(job.url);
+    if (url.protocol !== 'https:' || !ALLOWED_HOSTS.includes(url.hostname)) {
+      throw new Error('host not allowed: ' + url.hostname);
+    }
+    const headers = {};
+    for (const [k, v] of Object.entries(job.headers || {})) {
+      if (!SKIP_HEADERS.has(k.toLowerCase())) headers[k] = v;
+    }
+    const res = await fetch(job.url, {
+      method: job.method,
+      headers,
+      body: job.body_b64 != null ? decodeBase64(job.body_b64) : undefined,
+      credentials: 'omit',
+      redirect: 'follow',
+      cache: 'no-store',
+    });
+    const body = await res.arrayBuffer();
+    const resHeaders = {};
+    res.headers.forEach((v, k) => { resHeaders[k] = v; });
+    await report('/relay/result/' + job.id, body, {
+      'X-Relay-Status': String(res.status),
+      'X-Relay-Headers': JSON.stringify(resHeaders),
+    });
+  } catch (e) {
+    try { await report('/relay/error/' + job.id, String((e && e.message) || e)); } catch (_) { /* server gone */ }
+  }
+}
+
+async function worker() {
+  for (;;) {
+    let res;
+    try {
+      res = await fetch(SERVER + '/relay/next', { headers: LOCAL, cache: 'no-store' });
+    } catch (_) {
+      await sleep(2000); // MC Helper not running yet
+      continue;
+    }
+    if (res.status === 204) continue;
+    if (!res.ok) { await sleep(2000); continue; }
+    let job;
+    try { job = await res.json(); } catch (_) { continue; }
+    await handle(job);
+  }
+}
+
+for (let i = 0; i < WORKERS; i++) worker();
