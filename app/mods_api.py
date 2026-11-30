@@ -150,6 +150,15 @@ def post_update_all(query, body):
         pack_dir, kind=kind, progress=progress, skip=skip, **p))
 
 
+@api("GET", "/api/warnings")
+@_guarded
+def get_warnings(query, body):
+    pack_dir, p = _pack()
+    if p["loader"] == "vanilla":
+        return {"warnings": []}
+    return {"warnings": mods.warnings(pack_dir / "mods")}
+
+
 @api("POST", "/api/toggle")
 @_guarded
 def post_toggle(query, body):

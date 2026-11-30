@@ -591,3 +591,29 @@ class ToggleAndPinTests(ModsApiTests):
         self.assertTrue(items["sodium-1.jar"]["pinned"])
         self.call("POST", "/api/update-all", body={"kind": "mod"})
         self.assertEqual(sorted(x.name for x in (pd / "mods").iterdir()), ["lithium-1.jar.disabled", "sodium-1.jar"])
+
+
+class WarningTests(ModsApiTests):
+    def test_missing_disabled_and_conflicts(self):
+        p = self.select_new()
+        d = self.g / "packs" / p["folder"] / "mods"
+        self.mr.add("api", "Fabric API", "api-1", "fabric-api-1.jar", b"A1")
+        self.mr.add("opt", "OptiFabric", "op-1", "optifabric.jar", b"OP")
+        self.mr.add("iris", "Iris", "ir-1", "iris.jar", b"IR")
+        self.mr.versions["iris"][0]["dependencies"] = [{"project_id": "sodium", "dependency_type": "required"}]
+        self.mr.versions["sodium"][0]["dependencies"] = [{"project_id": "api", "dependency_type": "required"},
+                                                       {"project_id": "opt", "dependency_type": "incompatible"}]
+        for name, content in [("iris.jar", b"IR"), ("optifabric.jar", b"OP"), ("sodium-1.jar", b"SO1")]:
+            (d / name).write_bytes(content)
+        w = self.call("GET", "/api/warnings")[1]["warnings"]
+        kinds = sorted((x["type"], x["mod"], x["other"]) for x in w)
+        self.assertEqual(kinds, [("conflict", "Sodium", "OptiFabric"), ("missing", "Sodium", "Fabric API")])
+        missing = next(x for x in w if x["type"] == "missing")
+        self.assertEqual(missing["other_id"], "api")
+        (d / "sodium-1.jar").rename(d / "sodium-1.jar.disabled")
+        w = self.call("GET", "/api/warnings")[1]["warnings"]
+        self.assertEqual([(x["type"], x["mod"], x["other"]) for x in w], [("disabled", "Iris", "Sodium")])
+
+    def test_no_mods_no_warnings(self):
+        self.select_new()
+        self.assertEqual(self.call("GET", "/api/warnings")[1]["warnings"], [])

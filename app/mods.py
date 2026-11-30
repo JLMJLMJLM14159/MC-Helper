@@ -504,3 +504,38 @@ def shader_support(pack_dir: Path, *, mc_version: str, loader: str) -> dict:
         if pid and _versions(pid, [loader], mc_version):
             return {"installed": False, "mod": slug}
     return {"installed": False, "mod": None}
+
+
+def warnings(mods_dir: Path) -> List[dict]:
+    """Problems Modrinth's dependency data can see: a required mod missing or turned off,
+    and two installed mods marked incompatible with each other."""
+    jars = _jars(mods_dir, include_disabled=True)
+    if not jars:
+        return []
+    by_hash = {_sha1_file(p): p for p in jars}
+    found = _lookup(list(by_hash))
+    enabled, disabled = {}, set()
+    for h, v in found.items():
+        if by_hash[h].name.endswith(DISABLED):
+            disabled.add(v["project_id"])
+        else:
+            enabled[v["project_id"]] = v
+    problems = []
+    for pid, v in enabled.items():
+        for dep in v.get("dependencies") or []:
+            other = dep.get("project_id")
+            if not other or other == pid:
+                continue
+            kind = dep.get("dependency_type")
+            if kind == "required" and other not in enabled:
+                problems.append({"type": "disabled" if other in disabled else "missing", "mod_id": pid, "other_id": other})
+            elif kind == "incompatible" and other in enabled:
+                problems.append({"type": "conflict", "mod_id": pid, "other_id": other})
+    if not problems:
+        return []
+    ids = sorted({p["mod_id"] for p in problems} | {p["other_id"] for p in problems})
+    titles = {p["id"]: p["title"] for p in _api("GET", "/projects", {"ids": json.dumps(ids)})}
+    for p in problems:
+        p["mod"] = titles.get(p["mod_id"], p["mod_id"])
+        p["other"] = titles.get(p["other_id"], p["other_id"])
+    return sorted(problems, key=lambda p: (p["type"], p["mod"].lower(), p["other"].lower()))
