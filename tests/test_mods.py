@@ -16,8 +16,9 @@ def sha1(b):
     return hashlib.sha1(b).hexdigest()
 
 
-def version(vid, pid, filename, content, deps=()):
+def version(vid, pid, filename, content, deps=(), loaders=("fabric",), game_versions=("1.21.1",)):
     return {"id": vid, "project_id": pid, "version_number": vid,
+            "loaders": list(loaders), "game_versions": list(game_versions),
             "files": [{"url": f"https://cdn.modrinth.com/{filename}", "filename": filename,
                        "primary": True, "hashes": {"sha1": sha1(content)}}],
             "dependencies": [{"project_id": d, "dependency_type": "required"} for d in deps]}
@@ -30,11 +31,15 @@ class FakeModrinth:
         self.files = {}         # cdn url -> bytes
         self.versions = {}      # project id -> [version, ...] newest first (for 1.21.1 fabric)
         self.titles = {}
+        self.types = {}
         self.calls = []
+        self.searches = []
         self.expect = (["fabric"], ["1.21.1"])
 
-    def add(self, pid, title, vid, filename, content, deps=()):
-        v = version(vid, pid, filename, content, deps)
+    def add(self, pid, title, vid, filename, content, deps=(), loaders=("fabric",), kind="mod",
+            game_versions=("1.21.1",)):
+        self.types[pid] = kind
+        v = version(vid, pid, filename, content, deps, loaders, game_versions)
         self.versions.setdefault(pid, []).insert(0, v)
         self.files[v["files"][0]["url"]] = content
         self.titles[pid] = title
@@ -59,7 +64,8 @@ class FakeModrinth:
             out = {h: self._by_hash(h) for h in data["hashes"] if self._by_hash(h)}
             return 200, {}, json.dumps(out).encode()
         if path == "/v2/version_files/update" and method == "POST":
-            assert (data["loaders"], data["game_versions"]) == self.expect, (data, self.expect)
+            if data["loaders"][0] in ("fabric", "neoforge", "forge"):
+                assert (data["loaders"], data["game_versions"]) == self.expect, (data, self.expect)
             out = {}
             for h in data["hashes"]:
                 v = self._by_hash(h)
@@ -71,14 +77,26 @@ class FakeModrinth:
             return 200, {}, json.dumps([{"id": i, "title": self.titles[i], "icon_url": None} for i in ids if i in self.titles]).encode()
         if path.startswith("/v2/project/") and path.endswith("/version"):
             pid = path.split("/")[3]
-            assert (json.loads(q["loaders"]), json.loads(q["game_versions"])) == self.expect
-            return 200, {}, json.dumps(self.versions.get(pid, [])).encode()
+            want_l, want_v = set(json.loads(q["loaders"])), json.loads(q["game_versions"])[0]
+            found = [v for v in self.versions.get(pid, []) if want_l & set(v["loaders"]) and want_v in v["game_versions"]]
+            return 200, {}, json.dumps(found).encode()
+        if path.startswith("/v2/project/"):
+            pid = path.split("/")[3]
+            if pid not in self.titles:
+                return 404, {}, b"{}"
+            return 200, {}, json.dumps({"id": pid, "slug": pid, "title": self.titles[pid]}).encode()
         if path == "/v2/search":
             facets = json.loads(q["facets"])
-            assert [f"versions:{self.expect[1][0]}"] in facets and [f"categories:{self.expect[0][0]}"] in facets
-            hits = [{"project_id": pid, "title": t, "description": "d", "icon_url": None}
-                    for pid, t in self.titles.items() if q["query"].lower() in t.lower()]
-            return 200, {}, json.dumps({"hits": hits}).encode()
+            self.searches.append(dict(q, facets=facets))
+            assert [f"versions:{self.expect[1][0]}"] in facets
+            kind = next(f[0].split(":", 1)[1] for f in facets if f[0].startswith("project_type:"))
+            if kind == "mod":
+                assert [f"categories:{self.expect[0][0]}"] in facets
+            hits = [{"project_id": pid, "title": t, "description": "d", "icon_url": None, "downloads": 5, "follows": 1}
+                    for pid, t in self.titles.items()
+                    if q.get("query", "").lower() in t.lower() and self.types.get(pid) == kind]
+            off, lim = int(q.get("offset", 0)), int(q.get("limit", 20))
+            return 200, {}, json.dumps({"hits": hits[off:off + lim], "total_hits": len(hits), "offset": off}).encode()
         return 404, {}, b"{}"
 
 
@@ -253,3 +271,87 @@ class ProgressTests(unittest.TestCase):
         self.mr.add("sodium", "Sodium", "so-2", "sodium-2.jar", b"SO2", deps=["api"])
         mods.update_all(self.dir, progress=self.cb, **P)
         self.assertEqual(self.calls[-1], ("Updating Sodium…", 1, 1))
+
+
+class ContentKindTests(unittest.TestCase):
+    """Resource packs, shaders, data packs; browsing with pages."""
+
+    def setUp(self):
+        self.pack = Path(tempfile.mkdtemp())
+        self.mr = FakeModrinth()
+        mods.SUBMIT = self.mr
+        self.mr.add("fa", "Faithful", "fa1", "faithful.zip", b"F", loaders=("minecraft",), kind="resourcepack")
+        self.mr.add("bsl", "BSL Shaders", "b1", "bsl.zip", b"B", loaders=("iris", "optifine"), kind="shader")
+        self.mr.add("terra", "Terralith", "t1", "terralith.jar", b"T", loaders=("datapack", "fabric", "neoforge"), kind="datapack")
+        self.mr.add("veins", "Veins DP", "v1", "veins.zip", b"V", loaders=("datapack",), kind="datapack")
+        self.mr.add("paxi", "Paxi", "px1", "paxi.jar", b"PX", loaders=("fabric", "neoforge", "forge"))
+        self.mr.add("iris", "Iris Shaders", "i1", "iris.jar", b"I", loaders=("fabric", "neoforge"))
+        self.mr.add("oculus", "Oculus", "o1", "oculus.jar", b"O", loaders=("forge",))
+
+    def inst(self, pid, kind, **kw):
+        return mods.install_content(self.pack, pid, kind=kind, **dict(P, **kw))
+
+    def test_resourcepack_and_shader_folders(self):
+        self.assertEqual(self.inst("fa", "resourcepack")["added"], ["faithful.zip"])
+        self.assertTrue((self.pack / "resourcepacks" / "faithful.zip").is_file())
+        self.inst("bsl", "shader")
+        self.assertTrue((self.pack / "shaderpacks" / "bsl.zip").is_file())
+
+    def test_datapack_with_loader_version_goes_to_mods(self):
+        r = self.inst("terra", "datapack")
+        self.assertEqual(r["where"], "mods")
+        self.assertTrue((self.pack / "mods" / "terralith.jar").is_file())
+
+    def test_datapack_without_loader_version_uses_paxi(self):
+        r = self.inst("veins", "datapack")
+        self.assertEqual(r["where"], "paxi")
+        self.assertTrue((self.pack / "mods" / "paxi.jar").is_file())
+        self.assertTrue((self.pack / "config" / "paxi" / "datapacks" / "veins.zip").is_file())
+        self.mr.add("veins2", "Veins Two", "v2", "veins2.zip", b"V2", loaders=("datapack",), kind="datapack")
+        self.inst("veins2", "datapack")
+        self.assertEqual(sorted(p.name for p in (self.pack / "mods").iterdir()), ["paxi.jar"], "Paxi installed once")
+
+    def test_datapack_no_paxi_needs_world(self):
+        del self.mr.versions["paxi"]
+        with self.assertRaises(mods.NeedsWorld) as cm:
+            self.inst("veins", "datapack")
+        self.assertEqual(cm.exception.worlds, [])
+        self.assertFalse((self.pack / "mods").exists() and any((self.pack / "mods").iterdir()))
+        (self.pack / "saves" / "My World").mkdir(parents=True)
+        with self.assertRaises(mods.NeedsWorld) as cm:
+            self.inst("veins", "datapack")
+        self.assertEqual(cm.exception.worlds, ["My World"])
+        r = self.inst("veins", "datapack", world="My World")
+        self.assertEqual(r["where"], "world")
+        self.assertTrue((self.pack / "saves" / "My World" / "datapacks" / "veins.zip").is_file())
+        with self.assertRaises(ValueError):
+            self.inst("veins", "datapack", world="../x")
+
+    def test_shader_support(self):
+        self.assertEqual(mods.shader_support(self.pack, **P), {"installed": False, "mod": "iris"})
+        self.assertEqual(mods.shader_support(self.pack, mc_version="1.21.1", loader="forge")["mod"], "oculus")
+        del self.mr.versions["oculus"]
+        self.assertIsNone(mods.shader_support(self.pack, mc_version="1.21.1", loader="forge")["mod"])
+        mods.install(self.pack / "mods", "iris", **P)
+        self.assertTrue(mods.shader_support(self.pack, **P)["installed"])
+
+    def test_browse_pages_and_sort(self):
+        for i in range(45):
+            self.mr.add(f"m{i}", f"Mod {i}", f"m{i}v", f"m{i}.jar", b"x")
+        r = mods.browse("", kind="mod", page=3, sort="follows", **P)
+        self.assertEqual((r["page"], r["pages"], r["total"], len(r["hits"])), (3, 3, 48, 8))  # 45 + paxi, iris, oculus
+        q = self.mr.searches[-1]
+        self.assertEqual((q["index"], q["offset"], q["limit"]), ("follows", "40", "20"))
+        self.assertIn(["project_type:mod"], q["facets"])
+        r = mods.browse("", kind="resourcepack", **P)
+        self.assertEqual([h["title"] for h in r["hits"]], ["Faithful"])
+        self.assertNotIn(["categories:fabric"], self.mr.searches[-1]["facets"])
+
+    def test_list_and_remove_per_kind(self):
+        self.inst("fa", "resourcepack")
+        listed = mods.list_installed(self.pack, kind="resourcepack", **P)
+        self.assertEqual([(m["file"], m["title"]) for m in listed], [("faithful.zip", "Faithful")])
+        mods.remove_content(self.pack, "faithful.zip", kind="resourcepack")
+        self.assertEqual(mods.list_installed(self.pack, kind="resourcepack", **P), [])
+        with self.assertRaises(ValueError):
+            mods.remove_content(self.pack, "../mods/x.jar", kind="shader")
