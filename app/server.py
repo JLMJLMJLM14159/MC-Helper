@@ -15,6 +15,7 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 import relay  # noqa: E402
+import logbuf  # noqa: E402
 
 relay.install_into_portablemc()  # before anything imports portablemc.auth/standard/fabric
 
@@ -37,6 +38,32 @@ def api(method: str, path: str):
         API[(method, path)] = fn
         return fn
     return deco
+
+
+@api("GET", "/api/log")
+def get_log(query, body):
+    try:
+        after = int(query.get("after") or 0)
+    except ValueError:
+        after = 0
+    return 200, {"lines": logbuf.since(after)}
+
+
+@api("POST", "/api/log/clear")
+def post_log_clear(query, body):
+    logbuf.clear()
+    return 200, {"ok": True}
+
+
+_was_connected = [None]
+
+
+def _note_connection(now: bool) -> None:
+    if _was_connected[0] is not now:
+        if _was_connected[0] is not None or now:
+            logbuf.add("helper", "Firefox extension connected" if now else "Firefox extension disconnected",
+                       "info" if now else "error")
+        _was_connected[0] = now
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -117,6 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/state":
             state = {"extension_connected": self.relay_obj.connected()}
+            _note_connection(state["extension_connected"])
             for provider in STATE_PROVIDERS:
                 state.update(provider())
             self._json(200, state)
@@ -185,6 +213,8 @@ def make_server(port: int = config.PORT, relay_obj: Optional[relay.Relay] = None
 
 
 def main() -> None:
+    logbuf.configure(config.ROOT / "logs" / "mc-helper.log")
+    logbuf.add("helper", "MC Helper started")
     import packs
     import packs_api  # noqa: F401  registers API routes
     import game  # noqa: F401  registers API routes

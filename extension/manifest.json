@@ -5,7 +5,7 @@
   "description": "Lets the MC Helper program on this computer download Minecraft, sign in and get mods through Firefox (and your VPN).",
   "browser_specific_settings": {
     "gecko": {
-      "id": "mc-helper@localhost",
+      "id": "mc-relay-test@localhost",
       "data_collection_permissions": {
         "required": [
           "none"

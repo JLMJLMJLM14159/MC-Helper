@@ -19,8 +19,25 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 40px; }
+  .layout { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  #banners { grid-column: 1 / -1; }
+  #banners:empty, #banners:not(:has(:not([hidden]))) { display: none; }
+  #side { position: sticky; top: 16px; min-width: 0; }
+  #side header { flex-direction: column; align-items: flex-start; gap: 4px; }
+  #side .play button { width: 100%; }
+  #content { min-width: 0; }
+  @media (max-width: 899px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    #side { position: static; }
+  }
+  #log { font: 12px/1.45 ui-monospace, Consolas, monospace; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 8px; padding: 8px; height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  #log .log-game { color: var(--muted); }
+  #log .log-error { color: var(--err-text); }
+  [aria-pressed=true] { background: var(--accent); color: var(--accent-text); border-color: transparent; }
   header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  #version { display: block; margin: 4px 0 0; }
   h1 { font-size: 22px; margin: 0; }
   h1 small { font-weight: 500; color: var(--muted); font-size: 15px; margin-left: 6px; }
   h2 { font-size: 16px; margin: 0 0 10px; }
@@ -64,82 +81,102 @@
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <h1>MC Helper <small id="version"></small></h1>
-    <div id="account" class="row"></div>
-  </header>
-
+<main class="layout">
+  <div id="banners">
   <div id="no-ext" class="banner warn" hidden>
     <b>Firefox helper extension not connected.</b> Load the MC Helper extension in Firefox
     (about:debugging → This Firefox → Load Temporary Add-on) and keep Firefox open.
   </div>
   <div id="error" class="banner err" hidden></div>
-
-  <section id="signin" class="card" hidden>
-    <h2>Sign in</h2>
-    <div class="row">
-      <input id="email" type="email" placeholder="Microsoft account email" autocomplete="email">
-      <button id="signin-btn" class="primary">Sign in</button>
-    </div>
-    <div id="paste" hidden>
-      <p class="muted">Finish signing in in the Microsoft tab. If this page doesn't update by itself afterwards,
-        copy the full address of the page you end up on and paste it here:</p>
+  </div>
+  <aside id="side">
+    <header>
+      <h1>MC Helper <small id="version"></small></h1>
+      <div id="account" class="row"></div>
+    </header>
+    <section id="signin" class="card" hidden>
+      <h2>Sign in</h2>
       <div class="row">
-        <input id="paste-input" type="text" placeholder="Paste the address here">
-        <button id="paste-btn">Done</button>
+        <input id="email" type="email" placeholder="Microsoft account email" autocomplete="email">
+        <button id="signin-btn" class="primary">Sign in</button>
       </div>
-    </div>
-  </section>
-
-  <section class="card">
-    <div class="row">
-      <select id="pack" aria-label="Modpack"></select>
-      <button id="pack-new">+ New</button>
-      <button id="pack-dup">Duplicate</button>
-      <button id="pack-rename">Rename</button>
-      <button id="pack-delete">Delete</button>
-    </div>
-    <div id="new-pack" hidden>
-      <p id="first-pack" class="muted" style="margin: 0;">Create your first modpack.</p>
+      <div id="paste" hidden>
+        <p class="muted">Finish signing in in the Microsoft tab. If this page doesn't update by itself afterwards,
+          copy the full address of the page you end up on and paste it here:</p>
+        <div class="row">
+          <input id="paste-input" type="text" placeholder="Paste the address here">
+          <button id="paste-btn">Done</button>
+        </div>
+      </div>
+    </section>
+    <section class="card">
       <div class="row">
-        <input id="new-name" type="text" placeholder="Modpack name">
-        <select id="new-version" aria-label="Minecraft version"></select>
+        <select id="pack" aria-label="Modpack"></select>
+        <button id="pack-new">+ New</button>
+        <button id="pack-dup">Duplicate</button>
+        <button id="pack-rename">Rename</button>
+        <button id="pack-delete">Delete</button>
       </div>
-      <div class="row">
-        <button data-loader="fabric">Fabric</button>
-        <button data-loader="neoforge">NeoForge</button>
-        <button data-loader="forge">Forge</button>
-        <button data-loader="vanilla">Vanilla</button>
-        <span id="loader-note" class="muted"></span>
+      <div id="new-pack" hidden>
+        <p id="first-pack" class="muted" style="margin: 0;">Create your first modpack.</p>
+        <div class="row">
+          <input id="new-name" type="text" placeholder="Modpack name">
+          <select id="new-version" aria-label="Minecraft version"></select>
+        </div>
+        <div class="row">
+          <button data-loader="fabric">Fabric</button>
+          <button data-loader="neoforge">NeoForge</button>
+          <button data-loader="forge">Forge</button>
+          <button data-loader="vanilla">Vanilla</button>
+          <span id="loader-note" class="muted"></span>
+        </div>
+        <div class="row">
+          <button id="create" class="primary">Create</button>
+          <button id="cancel-new">Cancel</button>
+        </div>
       </div>
-      <div class="row">
-        <button id="create" class="primary">Create</button>
-        <button id="cancel-new">Cancel</button>
+    </section>
+    <section class="card play">
+      <button id="play" class="primary">▶ Play</button>
+      <div id="status" class="muted"></div>
+      <div id="bar" class="bar" hidden><div></div></div>
+      <div id="pct" class="muted" hidden></div>
+    </section>
+    <section class="card" id="downloads-card">
+      <h2 style="margin: 0 0 6px;">Downloads</h2>
+      <div id="task" hidden>
+        <div id="task-label" class="muted"></div>
+        <div class="bar" style="max-width: none;"><div></div></div>
       </div>
-    </div>
-  </section>
-
-  <section class="card play">
-    <button id="play" class="primary">▶ Play</button>
-    <div id="status" class="muted"></div>
-    <div id="bar" class="bar" hidden><div></div></div>
-    <div id="pct" class="muted" hidden></div>
-  </section>
-
-  <section class="card">
+      <p id="task-idle" class="muted" style="margin: 0; font-size: 13px;">Nothing downloading.</p>
+    </section>
+  </aside>
+  <section id="content" class="card">
     <div class="tabs" role="tablist">
       <button role="tab" data-kind="mod">Mods</button>
       <button role="tab" data-kind="resourcepack">Resource packs</button>
       <button role="tab" data-kind="shader">Shaders</button>
       <button role="tab" data-kind="datapack">Data packs</button>
       <button role="tab" data-kind="modpack">Find a modpack</button>
+      <button role="tab" data-kind="log">Log</button>
     </div>
+    <div id="log-area" hidden>
+      <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+        <div class="row" role="group" aria-label="Show">
+          <button data-log="all" aria-pressed="true">All</button>
+          <button data-log="helper" aria-pressed="false">Helper</button>
+          <button data-log="game" aria-pressed="false">Game</button>
+        </div>
+        <div class="row">
+          <button id="log-copy">Copy</button>
+          <button id="log-clear">Clear</button>
+        </div>
+      </div>
+      <div id="log" role="log" aria-live="off"></div>
+      <p class="muted" style="font-size: 13px; margin: 8px 0 0;">Also saved in logs\mc-helper.log in the MC Helper folder.</p>
+    </div>
+    <div id="browse-area">
     <div id="shader-banner" class="banner warn" hidden></div>
-    <div id="task" hidden>
-      <div id="task-label" class="muted"></div>
-      <div class="bar" style="max-width: none;"><div></div></div>
-    </div>
     <div id="dp-note" class="banner warn" hidden>
       Vanilla adds data packs when you create a world: <b>Create World → More → Data Packs</b>, then drag
       these files onto that screen. <button id="show-files">Show files</button>
@@ -175,6 +212,7 @@
     <ul id="results" style="margin-top: 10px;"></ul>
     <p id="results-note" class="muted"></p>
     <nav id="pager" class="row" aria-label="Pages"></nav>
+    </div>
   </section>
 </main>
 
@@ -267,6 +305,7 @@ async function poll() {
   }
   render();
   renderTask();
+  pollLog();
   const folder = state.pack ? state.pack.folder : null;
   const ready = !!(state.extension_connected && folder);
   if (folder !== shownPackFolder || (ready && !modsLoadedFor)) {
@@ -400,7 +439,7 @@ $('play').addEventListener('click', async () => {
 });
 
 // ---------- content tabs ----------
-const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks' };
+const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks', log: 'Log' };
 let kind = 'mod';
 let page = 1;
 let query = '';
@@ -429,6 +468,9 @@ function selectTab(k) {
   $('installed-title').textContent = k === 'datapack' && isVanilla() ? 'Ready for new worlds' : `Installed ${KIND_TITLES[k].toLowerCase()}`;
   $('dp-note').hidden = !(k === 'datapack' && isVanilla());
   for (const id of ['installed-head', 'mods', 'mods-note']) $(id).hidden = k === 'modpack';
+  $('log-area').hidden = k !== 'log';
+  $('browse-area').hidden = k === 'log';
+  if (k === 'log') { $('shader-banner').hidden = true; renderLog(); return; }
   page = 1;
   refreshContent();
 }
@@ -471,12 +513,27 @@ async function loadMods() {
   const k = kind;
   $('mods-note').textContent = 'Checking with Modrinth…';
   try {
+    // File names straight from disk first, so they show even before Modrinth answers.
+    const local = await call('GET', `/api/installed?kind=${k}&local=1`);
+    if (k !== kind) return;
+    if (!$('mods').children.length || $('mods').dataset.kind !== k) renderInstalled(local.items, k);
+  } catch (_) { /* the full check below reports errors */ }
+  try {
     const { items } = await call('GET', `/api/installed?kind=${k}`);
     if (k !== kind) return;
+    renderInstalled(items, k);
+    $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
+  } catch (e) {
+    $('mods-note').textContent = `Couldn't check with Modrinth: ${e.message}`;
+  }
+}
+
+function renderInstalled(items, k) {
     const list = $('mods');
+    list.dataset.kind = k;
     list.replaceChildren();
     for (const m of items) {
-      const badge = m.update
+      const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…') : m.update
         ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
         : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
       list.append(el('li', { class: 'mod' }, icon(m.icon_url),
@@ -485,10 +542,6 @@ async function loadMods() {
         el('button', { onclick: () => removeItem(m) }, 'Remove')));
     }
     $('update-all').hidden = !items.some((m) => m.update);
-    $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
-  } catch (e) {
-    $('mods-note').textContent = `Couldn't check: ${e.message}`;
-  }
 }
 
 async function removeItem(m) {
@@ -582,10 +635,55 @@ $('search-btn').addEventListener('click', newSearch);
 $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') newSearch(); });
 $('sort').addEventListener('change', () => search(1));
 
+// ---------- log ----------
+let logLines = [];
+let lastLogSeq = 0;
+let logFilter = 'all';
+const two = (n) => String(n).padStart(2, '0');
+const logTime = (t) => { const d = new Date(t * 1000); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+const visibleLog = () => logLines.filter((l) => logFilter === 'all' || l.source === logFilter);
+const logText = (l) => `${logTime(l.time)} [${l.source}] ${l.text}`;
+
+function renderLog() {
+  const box = $('log');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.replaceChildren(...visibleLog().map((l) =>
+    el('div', { class: `log-${l.source}${l.level === 'error' ? ' log-error' : ''}` }, logText(l))));
+  if (!box.children.length) box.append(el('div', { class: 'muted' }, 'Nothing logged yet.'));
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function pollLog() {
+  try {
+    const { lines } = await call('GET', `/api/log?after=${lastLogSeq}`);
+    if (!lines.length) return;
+    lastLogSeq = lines[lines.length - 1].seq;
+    logLines = logLines.concat(lines).slice(-2000);
+    if (kind === 'log') renderLog();
+  } catch (_) { /* server down: poll() already shows that */ }
+}
+
+document.querySelectorAll('[data-log]').forEach((b) => b.addEventListener('click', () => {
+  logFilter = b.dataset.log;
+  document.querySelectorAll('[data-log]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  renderLog();
+}));
+$('log-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(visibleLog().map(logText).join('\n')); $('log-copy').textContent = 'Copied'; }
+  catch (_) { $('log-copy').textContent = 'Copy failed'; }
+  setTimeout(() => { $('log-copy').textContent = 'Copy'; }, 1500);
+});
+$('log-clear').addEventListener('click', async () => {
+  try { await call('POST', '/api/log/clear'); } catch (_) {}
+  logLines = [];
+  renderLog();
+});
+
 // Task progress (downloads run in the background; the page polls /api/state).
 function renderTask() {
   const t = state.task || {};
   $('task').hidden = !t.active;
+  $('task-idle').hidden = !!t.active;
   if (t.active) {
     const tb = t.bytes;
     const transfer = fmtTransfer(tb);

@@ -150,8 +150,9 @@ class PlayTests(GameTestBase):
 
         class FakeEnv:
             jvm_args = ["-Dx=1"]
-            def run(self):
+            def run(self, runner=None):
                 ran["args"] = list(self.jvm_args)
+                ran["runner"] = type(runner).__name__
 
         class FakeVersion:
             def __init__(self):
@@ -171,6 +172,7 @@ class PlayTests(GameTestBase):
         self.assertEqual(ran["session"], "Steve")
         self.assertEqual(ran["args"][0], "-Xmx4G")
         self.assertEqual(ran["pack"], "My Pack")
+        self.assertEqual(ran["runner"], "LogRunner")
         self.assertEqual(ran["work"].parent, game.GAME_DIR / "packs")
         self.assertIn("My Pack", game.STATE["status"])
         self.assertFalse(game.STATE["busy"])

@@ -5,3 +5,4 @@ game/
 config.json
 dist/
 dist/
+logs/

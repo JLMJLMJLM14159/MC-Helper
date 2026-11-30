@@ -343,6 +343,15 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
     return out
 
 
+def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> List[dict]:
+    """File names only, straight from disk (no Modrinth), shown while Modrinth is checked."""
+    _check_kind(kind)
+    folder = pack_dir / ("mods" if kind == "mod" else _kind_folder(kind, loader))
+    return [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
+             "icon_url": None, "update": None, "pending": True}
+            for p in sorted(_files(folder, KIND_EXTS[kind]), key=lambda p: p.name.lower())]
+
+
 def installed_project_ids(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Set[str]:
     _check_kind(kind)
     files = _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])

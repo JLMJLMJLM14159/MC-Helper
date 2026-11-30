@@ -522,3 +522,16 @@ class VanillaApiTests(ModsApiTests):
         self.assertTrue(opened[0].is_dir())
         status, _ = self.call("POST", "/api/open-folder", body={"which": "../.."})
         self.assertEqual(status, 400)
+
+
+class LocalNamesTests(ModsApiTests):
+    def test_local_listing_needs_no_network(self):
+        p = self.select_new()
+        d = self.g / "packs" / p["folder"] / "mods"
+        (d / "sodium-fabric-0.6.0.jar").write_bytes(b"x")
+        (d / "notes.txt").write_text("ignored")
+        self.mr.calls.clear()
+        status, body = self.call("GET", "/api/installed", {"kind": "mod", "local": "1"})
+        self.assertEqual(status, 200)
+        self.assertEqual([(m["file"], m["title"], m["pending"]) for m in body["items"]], [("sodium-fabric-0.6.0.jar", "sodium-fabric-0.6.0.jar", True)])
+        self.assertEqual(self.mr.calls, [])

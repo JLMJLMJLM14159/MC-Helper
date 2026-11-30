@@ -77,6 +77,13 @@ FIND A MODPACK
 The last tab searches Modrinth modpacks (Fabric, NeoForge, Forge). Installing
 one creates a new modpack in the box at the top with everything in it.
 
+LOG
+---
+The Log tab shows what MC Helper is doing (downloads, sign-in, errors, the
+extension connecting) and Minecraft's own output while it runs. Use the
+Game / Helper buttons to filter, and Copy to paste it into a message when
+something goes wrong. It's also saved in logs\mc-helper.log.
+
 GOOD TO KNOW
 ------------
 - Singleplayer works. Multiplayer only works if your normal connection can

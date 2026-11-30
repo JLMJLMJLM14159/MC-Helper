@@ -37,6 +37,12 @@ let BROWSES = [];
 const EXTRA_INSTALLED = [];
 let SHADER = { installed: true, mod: 'iris' };
 let WORLDGEN = false;
+let SLOW_INSTALLED = 0;
+const LOG_LINES = [
+  { seq: 1, time: 1764500000, source: 'helper', level: 'info', text: 'Started: Installing Sodium' },
+  { seq: 2, time: 1764500001, source: 'game', level: 'info', text: '[Render thread/INFO]: Setting user: Steve' },
+  { seq: 3, time: 1764500002, source: 'helper', level: 'error', text: 'Failed: Modrinth answered HTTP 500' },
+];
 const VANILLA = { folder: 'plain', name: 'Plain', mc_version: '1.21.1', loader: 'vanilla', loader_version: '1.21.1' };
 function packsBody() {
   return PACKS || { selected: 'survival', packs: [
@@ -44,10 +50,10 @@ function packsBody() {
     { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' }] };
 }
 
-async function withPage(apiState, fn) {
+async function withPage(apiState, fn, viewport) {
   BROWSES = [];
   const browser = await chromium.launch();
-  const page = await browser.newPage();
+  const page = await browser.newPage(viewport ? { viewport } : {});
   const posts = [];
   let current = apiState;
   await page.route('**/api/**', async (route) => {
@@ -64,7 +70,15 @@ async function withPage(apiState, fn) {
       ? { fabric: null, neoforge: null, forge: '14.23.5.2859', vanilla: '1.12.2' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1', vanilla: '1.21.1' } });
     if (u.pathname === '/api/packs' && req.method() === 'POST') return json({ pack: { folder: 'new', name: 'New' } });
     if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
+    if (u.pathname === '/api/log') {
+      return json({ lines: u.searchParams.get('after') === '0' ? LOG_LINES : [] });
+    }
+    if (u.pathname === '/api/installed' && u.searchParams.get('local') === '1') {
+      return json({ items: u.searchParams.get('kind') === 'mod'
+        ? [{ file: 'sodium-fabric-0.6.0.jar', title: 'sodium-fabric-0.6.0.jar', project_id: null, update: null, pending: true }] : [] });
+    }
     if (u.pathname === '/api/installed') {
+      if (SLOW_INSTALLED) await new Promise((r) => setTimeout(r, SLOW_INSTALLED));
       BROWSES.push({ installed: u.searchParams.get('kind') });
       return json({ items: u.searchParams.get('kind') === 'mod' ? MODS.mods.concat(EXTRA_INSTALLED) : [] });
     }
@@ -82,6 +96,7 @@ async function withPage(apiState, fn) {
   await page.addInitScript(() => {
     window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; };
     window.__confirms = []; window.confirm = (m) => { window.__confirms.push(m); return true; };
+    window.__copied = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied.push(t); } } });
   });
   await page.goto(URL);
   try {
@@ -382,6 +397,48 @@ const tests = {
         await page.getByText('Options → Resource Packs').waitFor({ timeout: 3000 });
       });
     } finally { SHADER = { installed: true, mod: 'iris' }; }
+  },
+  async 'installed list shows file names before Modrinth answers'() {
+    SLOW_INSTALLED = 2500;
+    try {
+      await withPage(state(), async (page) => {
+        await page.getByText('sodium-fabric-0.6.0.jar').first().waitFor({ timeout: 1500 });
+        await page.getByText('Checking with Modrinth').waitFor({ timeout: 1000 });
+        await page.locator('#mods li', { hasText: 'Sodium' }).first().waitFor({ timeout: 4000 });
+      });
+    } finally { SLOW_INSTALLED = 0; }
+  },
+  async 'log tab shows, filters and copies'() {
+    await withPage(state(), async (page) => {
+      await page.getByRole('tab', { name: 'Log' }).click();
+      await page.getByText('Started: Installing Sodium').waitFor({ timeout: 3000 });
+      await page.getByText('Setting user: Steve').waitFor({ timeout: 3000 });
+      assert.ok(await page.locator('#log .log-error', { hasText: 'HTTP 500' }).isVisible());
+      await page.getByRole('button', { name: 'Game', exact: true }).click();
+      assert.ok(await page.getByText('Started: Installing Sodium').isHidden());
+      assert.ok(await page.getByText('Setting user: Steve').isVisible());
+      await page.getByRole('button', { name: 'Copy' }).click();
+      const copied = await page.evaluate(() => window.__copied);
+      assert.ok(copied[0].includes('Setting user: Steve') && !copied[0].includes('Installing Sodium'), copied[0]);
+      assert.ok(await page.locator('#browse-area').isHidden(), 'browse hidden on the Log tab');
+    });
+  },
+  async 'two columns when wide, one when narrow'() {
+    await withPage(state(), async (page) => {
+      await page.waitForTimeout(500);
+      const side = await page.locator('#side').boundingBox();
+      const main = await page.locator('#content').boundingBox();
+      assert.ok(main.x >= side.x + side.width - 1, `side ${JSON.stringify(side)} main ${JSON.stringify(main)}`);
+      assert.ok((await page.locator('#play').boundingBox()).x < main.x, 'Play is in the left column');
+    }, { width: 1280, height: 900 });
+    await withPage(state(), async (page) => {
+      await page.waitForTimeout(500);
+      const side = await page.locator('#side').boundingBox();
+      const main = await page.locator('#content').boundingBox();
+      assert.ok(main.y >= side.y + side.height - 1, 'stacked on narrow screens');
+      const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(sw <= 400, `no sideways scrolling (${sw})`);
+    }, { width: 390, height: 800 });
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

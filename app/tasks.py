@@ -4,6 +4,7 @@ tasks that start and finish between two polls."""
 import threading
 from typing import Optional
 
+import logbuf
 import relay
 
 _lock = threading.Lock()
@@ -18,7 +19,8 @@ def start(label: str, total: int = 1) -> bool:
         TASK.update(seq=TASK["seq"] + 1, active=True, label=label, done=0, total=max(total, 1),
                     error=None, needs_world=None)
         relay.CONTENT_METER.begin(0)
-        return True
+    logbuf.add("helper", f"Started: {label}")
+    return True
 
 
 def step(label: str, done: int, total: int) -> None:
@@ -29,6 +31,13 @@ def step(label: str, done: int, total: int) -> None:
 def finish(error: Optional[str] = None, needs_world: Optional[dict] = None) -> None:
     with _lock:
         TASK.update(active=False, error=error, needs_world=needs_world)
+        label = TASK["label"]
+    if error:
+        logbuf.add("helper", f"Failed: {error}", "error")
+    elif needs_world:
+        logbuf.add("helper", "Waiting for you to pick a world for the data pack")
+    else:
+        logbuf.add("helper", f"Finished: {label}")
 
 
 def dismiss() -> None:

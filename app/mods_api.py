@@ -85,6 +85,8 @@ def _background(label: str, work, project_id=None):
 def get_installed(query, body):
     kind = _kind(query)
     pack_dir, p = _pack()
+    if query.get("local") == "1":
+        return {"items": mods.list_local(pack_dir, kind=kind, loader=p["loader"])}
     return {"items": mods.list_installed(pack_dir, kind=kind, **p)}
 
 

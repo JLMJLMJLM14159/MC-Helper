@@ -6,6 +6,7 @@ from typing import Optional
 from urllib.parse import parse_qs, urlencode
 
 import config
+import logbuf
 import loaders
 import packs_api
 import relay
@@ -42,7 +43,35 @@ reset_state()
 
 def _set(**kw) -> None:
     with _lock:
+        changed_status = kw.get("status") and kw["status"] != STATE.get("status")
         STATE.update(kw)
+    if kw.get("error"):
+        logbuf.add("helper", kw["error"], "error")
+    elif changed_status:
+        logbuf.add("helper", kw["status"])
+
+
+from portablemc.standard import StandardRunner  # noqa: E402
+
+
+class LogRunner(StandardRunner):
+    """Runs Minecraft and copies its output into the log (and the black window)."""
+
+    def process_create(self, args, work_dir):
+        import subprocess
+        return subprocess.Popen(args, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace", bufsize=1)
+
+    def process_wait(self, process) -> None:
+        try:
+            for line in process.stdout:
+                line = line.rstrip("\r\n")
+                print(line)
+                logbuf.add("game", line, "error" if "/ERROR]" in line or "Exception" in line else "info")
+            process.wait()
+        except KeyboardInterrupt:
+            process.kill()
+            process.wait()
 
 
 def _db() -> AuthDatabase:
@@ -218,7 +247,8 @@ def _play() -> None:
         memory = config.load_config(CONFIG_PATH).get("memory") or "4G"
         env.jvm_args.insert(0, f"-Xmx{memory}")
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
-        env.run()
+        logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
+        env.run(LogRunner())
         _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:
         if not RELAY_CONNECTED():

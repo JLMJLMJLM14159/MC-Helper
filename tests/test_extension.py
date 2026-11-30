@@ -72,6 +72,8 @@ class ExtensionTests(unittest.TestCase):
     def test_manifest_hosts_match_allowed_hosts(self):
         manifest = json.loads(MANIFEST.read_text())
         self.assertEqual(manifest["browser_specific_settings"]["gecko"]["data_collection_permissions"], {"required": ["none"]})
+        # Must match the listing already on addons.mozilla.org.
+        self.assertEqual(manifest["browser_specific_settings"]["gecko"]["id"], "mc-relay-test@localhost")
         perms = manifest["permissions"]
         self.assertIn("http://127.0.0.1/*", perms)
         for p in perms:
