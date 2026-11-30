@@ -53,6 +53,13 @@
   .play button { font-size: 18px; padding: 12px 44px; }
   .bar { width: 100%; max-width: 420px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
   .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 8px 12px; }
+  .tabs button[aria-selected=true] { border-bottom-color: var(--accent); font-weight: 600; }
+  #pager { justify-content: center; margin-top: 10px; }
+  #pager button { min-width: 38px; padding: 6px 10px; }
+  #pager button[aria-current=page] { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+  .count { font-size: 13px; color: var(--muted); white-space: nowrap; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -120,22 +127,46 @@
   </section>
 
   <section class="card">
-    <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-      <h2 style="margin: 0;">Mods</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-kind="mod">Mods</button>
+      <button role="tab" data-kind="resourcepack">Resource packs</button>
+      <button role="tab" data-kind="shader">Shaders</button>
+      <button role="tab" data-kind="datapack">Data packs</button>
+    </div>
+    <div id="shader-banner" class="banner warn" hidden></div>
+    <div id="task" hidden>
+      <div id="task-label" class="muted"></div>
+      <div class="bar" style="max-width: none;"><div></div></div>
+    </div>
+    <div id="world-picker" class="banner warn" hidden>
+      <p style="margin: 0 0 8px;">This data pack can't be added to every world in this modpack. Pick a world:</p>
+      <div class="row">
+        <select id="world-select" aria-label="World"></select>
+        <button id="world-install" class="primary">Install into this world</button>
+        <button id="world-cancel">Cancel</button>
+      </div>
+    </div>
+    <div class="row" style="justify-content: space-between; margin: 6px 0 10px;">
+      <h2 id="installed-title" style="margin: 0;">Installed</h2>
       <button id="update-all" hidden>Update all</button>
     </div>
     <ul id="mods"></ul>
     <p id="mods-note" class="muted"></p>
-  </section>
 
-  <section class="card">
-    <h2>Add mods</h2>
+    <h2 style="margin-top: 18px;">Browse Modrinth</h2>
     <div class="row">
       <input id="q" type="text" placeholder="Search Modrinth…">
+      <select id="sort" aria-label="Sort">
+        <option value="downloads">Most downloads</option>
+        <option value="follows">Most followed</option>
+        <option value="newest">Newest</option>
+        <option value="updated">Recently updated</option>
+      </select>
       <button id="search-btn">Search</button>
     </div>
     <ul id="results" style="margin-top: 10px;"></ul>
     <p id="results-note" class="muted"></p>
+    <nav id="pager" class="row" aria-label="Pages"></nav>
   </section>
 </main>
 
@@ -184,7 +215,7 @@ function render() {
   const pack = state.pack;
   $('version').textContent = pack ? `${pack.name} · Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader]}` : 'No modpack yet';
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
-  $('q').placeholder = pack ? `Search Modrinth (${LOADER_NAMES[pack.loader]}, ${pack.mc_version})…` : 'Create a modpack to add mods';
+  $('q').placeholder = pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
   for (const id of ['pack-dup', 'pack-rename']) $(id).disabled = !pack;
   $('pack-delete').disabled = !pack || !!state.busy;
   $('pack').disabled = !packList.length || !!state.busy;
@@ -221,15 +252,16 @@ async function poll() {
     state = { ...state, extension_connected: false, error: 'MC Helper program is not running — start it with start.bat' };
   }
   render();
+  renderTask();
   const folder = state.pack ? state.pack.folder : null;
-  if (folder !== shownPackFolder) {
+  const ready = !!(state.extension_connected && folder);
+  if (folder !== shownPackFolder || (ready && !modsLoadedFor)) {
     shownPackFolder = folder;
     $('results').replaceChildren();  // results were for the previous pack's version/loader
     $('results-note').textContent = '';
-  }
-  if (state.extension_connected && folder && modsLoadedFor !== folder) {
-    modsLoadedFor = folder;
-    loadMods();
+    $('pager').replaceChildren();
+    modsLoadedFor = ready ? folder : null;
+    if (ready) { page = 1; refreshContent(); }
   }
   if (!folder) { $('mods').replaceChildren(); $('mods-note').textContent = ''; $('update-all').hidden = true; }
 }
@@ -353,82 +385,176 @@ $('play').addEventListener('click', async () => {
   poll();
 });
 
-// ---------- mods ----------
-async function loadMods() {
-  $('mods-note').textContent = 'Checking mods with Modrinth…';
+// ---------- content tabs ----------
+const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs' };
+let kind = 'mod';
+let page = 1;
+let query = '';
+let lastTaskActive = false;
+
+const fmtCount = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+
+function selectTab(k) {
+  kind = k;
+  document.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.kind === k)));
+  $('installed-title').textContent = `Installed ${KIND_TITLES[k].toLowerCase()}`;
+  page = 1;
+  refreshContent();
+}
+document.querySelectorAll('[role=tab]').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.kind)));
+
+function refreshContent() {
+  if (!state.pack || !state.extension_connected) return;
+  loadMods();
+  search(page);
+  loadShaderBanner();
+}
+
+async function loadShaderBanner() {
+  const banner = $('shader-banner');
+  if (kind !== 'shader') { banner.hidden = true; return; }
   try {
-    const { mods } = await call('GET', '/api/mods');
+    const s = await call('GET', '/api/shader-support');
+    if (s.installed) { banner.hidden = true; return; }
+    banner.hidden = false;
+    banner.replaceChildren();
+    if (s.mod) {
+      const name = s.mod === 'iris' ? 'Iris' : 'Oculus';
+      banner.append(`Shaders need the ${name} mod in this modpack. `,
+        el('button', { class: 'primary', onclick: () => contentAction('POST', '/api/install-shader-mod', {}) }, `Install ${name}`));
+    } else {
+      banner.textContent = 'No shader mod is available for this modpack\'s version and loader, so shaders won\'t load in it.';
+    }
+  } catch (_) { banner.hidden = true; }
+}
+
+async function loadMods() {
+  const k = kind;
+  $('mods-note').textContent = 'Checking with Modrinth…';
+  try {
+    const { items } = await call('GET', `/api/installed?kind=${k}`);
+    if (k !== kind) return;
     const list = $('mods');
     list.replaceChildren();
-    for (const m of mods) {
+    for (const m of items) {
       const badge = m.update
         ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
         : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
       list.append(el('li', { class: 'mod' }, icon(m.icon_url),
         el('div', { class: 'grow' }, el('div', { class: 'title' }, m.title), el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'))),
         badge,
-        el('button', { onclick: () => modAction('POST', '/api/remove', { file: m.file }, `Removed ${m.title}`) }, 'Remove')));
+        el('button', { onclick: () => removeItem(m) }, 'Remove')));
     }
-    $('update-all').hidden = !mods.some((m) => m.update);
-    $('mods-note').textContent = mods.length ? '' : 'No mods yet — search below to add some.';
+    $('update-all').hidden = !items.some((m) => m.update);
+    $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
   } catch (e) {
-    $('mods-note').textContent = `Couldn't check mods: ${e.message}`;
+    $('mods-note').textContent = `Couldn't check: ${e.message}`;
   }
 }
 
-async function modAction(method, path, body, done) {
+async function removeItem(m) {
   pageError = null;
-  $('mods-note').textContent = 'Working…';
   try {
-    await call(method, path, body);
-    $('mods-note').textContent = done;
-  } catch (e) {
-    $('mods-note').textContent = '';
-    showError(e.message);
-  }
+    await call('POST', '/api/remove', { kind, file: m.file });
+  } catch (e) { showError(e.message); }
   await loadMods();
+  await search(page);  // results showing this item flip back to "Install"
 }
 
-$('update-all').addEventListener('click', async () => {
-  $('update-all').disabled = true;
-  await modAction('POST', '/api/update-all', {}, 'Updated');
-  $('update-all').disabled = false;
-});
+async function contentAction(method, path, body) {
+  pageError = null;
+  $('world-picker').hidden = true;
+  try { await call(method, path, body); } catch (e) { showError(e.message); }
+  poll();
+}
 
-async function search() {
-  const q = $('q').value.trim();
-  if (!q) return;
-  $('results-note').textContent = 'Searching…';
+$('update-all').addEventListener('click', () => contentAction('POST', '/api/update-all', { kind }));
+
+function renderPager(current, pages) {
+  const nav = $('pager');
+  nav.replaceChildren();
+  if (pages <= 1) return;
+  const go = (p) => () => search(p);
+  const btn = (label, p, opts = {}) => {
+    const b = el('button', { onclick: go(p), 'aria-label': opts.label || String(label) }, String(label));
+    if (p === current) b.setAttribute('aria-current', 'page');
+    if (opts.disabled) b.disabled = true;
+    return b;
+  };
+  nav.append(btn('‹', current - 1, { label: 'Previous page', disabled: current <= 1 }));
+  const shown = new Set([1, pages]);
+  for (let p = current - 2; p <= current + 2; p++) if (p >= 1 && p <= pages) shown.add(p);
+  let prev = 0;
+  for (const p of [...shown].sort((a, b) => a - b)) {
+    if (p - prev > 1) nav.append(el('span', { class: 'muted' }, '…'));
+    nav.append(btn(p, p));
+    prev = p;
+  }
+  nav.append(btn('›', current + 1, { label: 'Next page', disabled: current >= pages }));
+}
+
+async function search(p = 1) {
+  if (!state.pack) return;
+  page = p;
+  const k = kind;
+  $('results-note').textContent = 'Loading…';
   try {
-    const { results } = await call('GET', '/api/search?q=' + encodeURIComponent(q));
+    const params = new URLSearchParams({ kind: k, q: query, sort: $('sort').value, page: String(p) });
+    const res = await call('GET', '/api/browse?' + params);
+    if (k !== kind) return;
     const list = $('results');
     list.replaceChildren();
-    for (const r of results) {
+    for (const r of res.hits) {
       const btn = el('button', {}, r.installed ? 'Installed' : 'Install');
       if (r.installed) btn.disabled = true;
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         btn.disabled = true; btn.textContent = 'Installing…';
-        try {
-          const { added } = await call('POST', '/api/install', { project_id: r.project_id });
-          btn.textContent = 'Installed';
-          $('results-note').textContent = added.length ? `Added ${added.join(', ')}` : 'Already installed';
-        } catch (e) {
-          btn.disabled = false; btn.textContent = 'Install';
-          showError(e.message);
-        }
-        loadMods();
+        contentAction('POST', '/api/install', { kind: k, project_id: r.project_id });
       });
       list.append(el('li', { class: 'mod' }, icon(r.icon_url),
-        el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), el('div', { class: 'sub' }, r.description)), btn));
+        el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), el('div', { class: 'sub' }, r.description)),
+        el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn));
     }
-    $('results-note').textContent = results.length ? '' : 'Nothing found for Fabric 1.21.1.';
+    $('results-note').textContent = res.hits.length ? `${res.total.toLocaleString()} results` : 'Nothing found.';
+    renderPager(res.page, res.pages);
+    window.scrollTo && p !== 1 && $('results').scrollIntoView({ block: 'start' });
   } catch (e) {
     $('results-note').textContent = `Search failed: ${e.message}`;
   }
 }
-$('search-btn').addEventListener('click', search);
-$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
 
+function newSearch() { query = $('q').value.trim(); search(1); }
+$('search-btn').addEventListener('click', newSearch);
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') newSearch(); });
+$('sort').addEventListener('change', () => search(1));
+
+// Task progress (downloads run in the background; the page polls /api/state).
+function renderTask() {
+  const t = state.task || {};
+  $('task').hidden = !t.active;
+  if (t.active) {
+    $('task-label').textContent = `${t.label} (${t.done} of ${t.total})`;
+    $('task').querySelector('.bar > div').style.width = `${Math.round((t.done / Math.max(t.total, 1)) * 100)}%`;
+  }
+  const nw = t.needs_world;
+  if (nw && !t.active) {
+    if ($('world-picker').hidden) {
+      $('world-select').replaceChildren(...nw.worlds.map((w) => el('option', { value: w }, w)));
+      $('world-install').disabled = !nw.worlds.length;
+      if (!nw.worlds.length) $('world-select').replaceChildren(el('option', {}, 'Play this modpack once to create a world first'));
+      $('world-picker').hidden = false;
+      $('world-install').onclick = () => contentAction('POST', '/api/install', { kind: 'datapack', project_id: nw.project_id, world: $('world-select').value });
+    }
+  }
+  if (lastTaskActive && !t.active) {
+    if (t.error) showError(t.error);
+    refreshContent();
+  }
+  lastTaskActive = !!t.active;
+}
+$('world-cancel').addEventListener('click', () => { $('world-picker').hidden = true; });
+
+selectTab('mod');
 loadPacks();
 poll();
 setInterval(poll, 1000);

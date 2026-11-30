@@ -33,6 +33,9 @@ async function waitForServer() {
 }
 
 let PACKS = null;
+let BROWSES = [];
+const EXTRA_INSTALLED = [];
+let SHADER = { installed: true, mod: 'iris' };
 function packsBody() {
   return PACKS || { selected: 'survival', packs: [
     { folder: 'survival', name: 'Survival+', mc_version: '1.21.1', loader: 'fabric' },
@@ -40,6 +43,7 @@ function packsBody() {
 }
 
 async function withPage(apiState, fn) {
+  BROWSES = [];
   const browser = await chromium.launch();
   const page = await browser.newPage();
   const posts = [];
@@ -58,10 +62,19 @@ async function withPage(apiState, fn) {
       ? { fabric: null, neoforge: null, forge: '14.23.5.2859' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1' } });
     if (u.pathname === '/api/packs' && req.method() === 'POST') return json({ pack: { folder: 'new', name: 'New' } });
     if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
-    if (u.pathname === '/api/mods') return json(MODS);
-    if (u.pathname === '/api/search') return json({ results: [{ project_id: 'P1', title: 'Iris Shaders', description: 'shaders', icon_url: null, installed: false }] });
+    if (u.pathname === '/api/installed') {
+      BROWSES.push({ installed: u.searchParams.get('kind') });
+      return json({ items: u.searchParams.get('kind') === 'mod' ? MODS.mods.concat(EXTRA_INSTALLED) : [] });
+    }
+    if (u.pathname === '/api/browse') {
+      BROWSES.push(Object.fromEntries(u.searchParams));
+      return json({ hits: [{ project_id: 'P1', title: 'Iris Shaders', description: 'shaders', icon_url: null,
+        downloads: 41234567, follows: 1, installed: EXTRA_INSTALLED.length > 0 }], total: 600, page: Number(u.searchParams.get('page') || 1), pages: 30 });
+    }
+    if (u.pathname === '/api/remove') { EXTRA_INSTALLED.length = 0; return json({ ok: true }); }
+    if (u.pathname === '/api/shader-support') return json(SHADER);
     if (u.pathname === '/api/login') return json({ auth_url: 'https://login.live.com/oauth20_authorize.srf?x=1' });
-    if (u.pathname === '/api/install') return json({ added: ['iris.jar'] });
+    if (u.pathname === '/api/install' || u.pathname === '/api/install-shader-mod') return json({ started: true });
     return json({ ok: true });
   });
   await page.addInitScript(() => {
@@ -125,7 +138,7 @@ const tests = {
       await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Install' }).click();
       await page.waitForTimeout(300);
-      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { project_id: 'P1' });
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'mod', project_id: 'P1' });
     });
   },
   async 'pack selector lists packs and selects'() {
@@ -189,7 +202,7 @@ const tests = {
   },
   async 'search placeholder follows the pack'() {
     await withPage(state({ pack: { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' } }), async (page) => {
-      await page.getByPlaceholder('Search Modrinth (Forge, 1.12.2)…').waitFor({ timeout: 3000 });
+      await page.getByPlaceholder('Search Modrinth (Forge, 1.12.2) — empty = most popular').waitFor({ timeout: 3000 });
     });
   },
   async 'switching pack clears old search results'() {
@@ -197,10 +210,78 @@ const tests = {
       await page.locator('#q').fill('iris');
       await page.locator('#q').press('Enter');
       await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
+      const before = BROWSES.filter((b) => 'page' in b).length;
       setState(state({ pack: { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' } }));
       await page.waitForTimeout(1500);
-      assert.strictEqual(await page.locator('#results li').count(), 0);
+      assert.ok(BROWSES.filter((b) => 'page' in b).length > before, 'results reloaded for the new pack');
     });
+  },
+  async 'popular list loads on open with download counts and pager'() {
+    await withPage(state(), async (page) => {
+      await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
+      await page.getByText('41.2M').waitFor({ timeout: 2000 });
+      const first = BROWSES.find((b) => b.kind === 'mod' && 'page' in b);
+      assert.deepStrictEqual([first.q, first.sort, first.page], ['', 'downloads', '1']);
+      await page.locator('#pager').getByRole('button', { name: '30' }).waitFor({ timeout: 2000 });
+    });
+  },
+  async 'pager requests page 3 and sort resets to page 1'() {
+    await withPage(state(), async (page) => {
+      await page.locator('#pager').getByRole('button', { name: '3', exact: true }).click();
+      await page.waitForTimeout(400);
+      assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).page, '3');
+      await page.locator('#sort').selectOption('follows');
+      await page.waitForTimeout(400);
+      const last = BROWSES.filter((b) => 'page' in b).at(-1);
+      assert.deepStrictEqual([last.page, last.sort], ['1', 'follows']);
+    });
+  },
+  async 'remove flips the search result back to Install'() {
+    EXTRA_INSTALLED.push({ file: 'iris.jar', title: 'Iris Shaders', version_number: '1.8', project_id: 'P1', icon_url: null, update: null });
+    await withPage(state(), async (page) => {
+      const result = page.locator('#results li', { hasText: 'Iris Shaders' });
+      await result.getByRole('button', { name: 'Installed' }).waitFor({ timeout: 3000 });
+      await page.locator('#mods li', { hasText: 'Iris Shaders' }).getByRole('button', { name: 'Remove' }).click();
+      await result.getByRole('button', { name: 'Install' }).waitFor({ timeout: 3000 });
+    });
+  },
+  async 'tabs browse other kinds'() {
+    await withPage(state(), async (page) => {
+      await page.getByRole('tab', { name: 'Resource packs' }).click();
+      await page.waitForTimeout(400);
+      assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).kind, 'resourcepack');
+      assert.ok(BROWSES.some((b) => b.installed === 'resourcepack'));
+    });
+  },
+  async 'content progress bar shows files'() {
+    await withPage(state({ task: { active: true, label: 'Installed sodium.jar', done: 2, total: 3, error: null } }), async (page) => {
+      await page.getByText('Installed sodium.jar (2 of 3)').waitFor({ timeout: 3000 });
+    });
+  },
+  async 'data pack world picker'() {
+    await withPage(state({ task: { active: false, label: '', done: 0, total: 1, error: null,
+      needs_world: { project_id: 'veins', worlds: ['W1'] } } }), async (page, posts) => {
+      await page.locator('#world-select').waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: 'Install into this world' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'datapack', project_id: 'veins', world: 'W1' });
+    });
+  },
+  async 'shader tab offers to install the shader mod'() {
+    SHADER = { installed: false, mod: 'iris' };
+    try {
+      await withPage(state(), async (page, posts) => {
+        await page.getByRole('tab', { name: 'Shaders' }).click();
+        await page.getByRole('button', { name: 'Install Iris' }).click();
+        await page.waitForTimeout(300);
+        assert.ok(posts.some((p) => p.path === '/api/install-shader-mod'));
+      });
+      SHADER = { installed: false, mod: null };
+      await withPage(state(), async (page) => {
+        await page.getByRole('tab', { name: 'Shaders' }).click();
+        await page.getByText("No shader mod is available").waitFor({ timeout: 3000 });
+      });
+    } finally { SHADER = { installed: true, mod: 'iris' }; }
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
