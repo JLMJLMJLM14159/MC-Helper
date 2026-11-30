@@ -212,6 +212,46 @@ function versionRow(v) {
     typeBadge, ...buttons);
 }
 
+// ---------- modpack (locked content) ----------
+let modpackInfo = null;
+
+async function loadModpackInfo() {
+  if (!state.pack) { modpackInfo = null; return; }
+  try { modpackInfo = await call('GET', '/api/modpack-info'); } catch (_) { modpackInfo = null; }
+}
+
+function modpackHeader() {
+  const mp = modpackInfo;
+  const head = el('li', { class: 'section-head' });
+  const controls = el('div', { class: 'row', style: 'margin-top: 6px;' });
+  const picker = el('div', { class: 'row', style: 'margin-top: 6px;', hidden: '' });
+  if (mp.can_update) {
+    controls.append(el('button', { onclick: async () => {
+      picker.hidden = false;
+      picker.replaceChildren(el('span', { class: 'muted' }, 'Loading versions…'));
+      try {
+        const { items } = await call('GET', '/api/modpack-versions');
+        const sel = el('select', { id: 'mp-version', 'aria-label': 'Modpack version' },
+          ...items.map((v) => el('option', { value: v.id }, `${v.name || v.version_number}${v.id === mp.version_id ? ' (installed)' : ''} · ${versionRange(v.game_versions)} · ${fmtDate(v.date_published)}`)));
+        const go = el('button', { class: 'primary' }, 'Update to this version');
+        go.addEventListener('click', () => {
+          if (sel.value === mp.version_id) return;
+          go.disabled = true;
+          contentAction('POST', '/api/modpack/update', { version_id: sel.value });
+        });
+        picker.replaceChildren(sel, go, el('span', { class: 'muted', style: 'font-size: 13px;' }, 'Your added mods, worlds and changed configs are kept.'));
+      } catch (e) { picker.replaceChildren(el('span', { class: 'muted' }, `Couldn't load versions: ${e.message}`)); }
+    } }, 'Update modpack'));
+  }
+  controls.append(el('button', { onclick: async () => {
+    if (!confirm(`Unlink "${mp.title}"? Its mods become normal mods you can remove or update, but you can't update the modpack anymore.`)) return;
+    try { await call('POST', '/api/modpack/unlink'); } catch (e) { showError(e.message); }
+    loadMods();
+  } }, 'Unlink'));
+  head.append(el('div', {}, `From the modpack · ${mp.title}${mp.version_number ? ' ' + mp.version_number : ''} 🔒`), controls, picker);
+  return head;
+}
+
 // ---------- warnings ----------
 async function loadWarnings() {
   const box = $('warnings');

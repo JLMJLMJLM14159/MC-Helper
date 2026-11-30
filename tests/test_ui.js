@@ -39,6 +39,7 @@ let SHADER = { installed: true, mod: 'iris' };
 let WORLDGEN = false;
 let SLOW_INSTALLED = 0;
 let WARNINGS = [];
+let MODPACK_INFO = { linked: false };
 let QUERIES = [];
 const PROJECT = { id: 'P1', title: 'Iris Shaders', description: 'shaders', body: '# Big heading\n\nSome **bold** text. <script>window.__xss = 1</script>',
   project_type: 'mod', downloads: 41234567, followers: 9000, updated: '2026-11-20T00:00:00Z', icon_url: null, gallery: [],
@@ -83,6 +84,10 @@ async function withPage(apiState, fn, viewport) {
     if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
     QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/project') return json(PROJECT);
+    if (u.pathname === '/api/modpack-info') return json(MODPACK_INFO);
+    if (u.pathname === '/api/modpack-versions') return json({ items: [
+      { id: 'fo-2', name: 'FO 2.0', version_number: '2.0', version_type: 'release', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-29T00:00:00Z' },
+      { id: 'fo-1', name: 'FO 1.0', version_number: '1.0', version_type: 'release', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-01T00:00:00Z' }] });
     if (u.pathname === '/api/versions-of') return json(VERSIONS);
     if (u.pathname === '/api/dependencies') return json({ items: [{ id: 'sodium', title: 'Sodium', type: 'required', icon_url: null }] });
     if (u.pathname === '/api/included') return json({ items: [] });
@@ -571,6 +576,34 @@ const tests = {
       assert.strictEqual(body.variant, 'slim');
       assert.strictEqual(body.png_b64, Buffer.from('89504e470d0a1a0a', 'hex').toString('base64'));
     });
+  },
+  async 'modpack content is a separate locked section'() {
+    MODPACK_INFO = { linked: true, title: 'Fab Opt', version_id: 'fo-1', version_number: '1.0', project_id: 'fo', can_update: true, files: 1 };
+    MODS.mods[0].locked = true;
+    try {
+      await withPage(state(), async (page, posts) => {
+        await page.getByText('From the modpack · Fab Opt 1.0').waitFor({ timeout: 3000 });
+        await page.getByText('Added by you').waitFor({ timeout: 2000 });
+        const locked = page.locator('#mods li', { hasText: 'Sodium' });
+        assert.strictEqual(await locked.getByRole('button', { name: 'Remove' }).count(), 0, 'no Remove on modpack mods');
+        assert.ok(await locked.getByText('🔒').isVisible());
+        await locked.getByRole('button', { name: 'Turn off' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/toggle').body, { kind: 'mod', file: 'sodium-1.jar' });
+        const added = page.locator('#mods li', { hasText: 'handmade.jar' });
+        assert.strictEqual(await added.getByRole('button', { name: 'Remove' }).count(), 1);
+        await page.getByRole('button', { name: 'Update modpack' }).click();
+        await page.locator('#mp-version').selectOption('fo-2');
+        await page.getByRole('button', { name: 'Update to this version' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/modpack/update').body, { version_id: 'fo-2' });
+        await page.getByRole('button', { name: 'Unlink' }).click();
+        await page.waitForTimeout(200);
+        const confirms = await page.evaluate(() => window.__confirms);
+        assert.ok(confirms.some((c) => c.includes('Unlink')), confirms.join('|'));
+        assert.ok(posts.some((p) => p.path === '/api/modpack/unlink'));
+      });
+    } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; }
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

@@ -85,13 +85,17 @@ def _background(label: str, work, project_id=None):
 def get_installed(query, body):
     kind = _kind(query)
     pack_dir, p = _pack()
-    if query.get("local") == "1":
-        return {"items": mods.list_local(pack_dir, kind=kind, loader=p["loader"])}
     import details
-    pins = details.pins(pack_dir)
-    items = mods.list_installed(pack_dir, kind=kind, **p)
+    import modpack_link
+    if query.get("local") == "1":
+        items = mods.list_local(pack_dir, kind=kind, loader=p["loader"])
+    else:
+        pins = details.pins(pack_dir)
+        items = mods.list_installed(pack_dir, kind=kind, **p)
+        for m in items:
+            m["pinned"] = m.get("project_id") in pins
     for m in items:
-        m["pinned"] = m.get("project_id") in pins
+        m["locked"] = modpack_link.is_locked(pack_dir, kind, p["loader"], m["file"])
     return {"items": items}
 
 
@@ -133,7 +137,11 @@ def post_install(query, body):
 def post_remove(query, body):
     kind = _kind(body)
     pack_dir, p = _pack()
-    mods.remove_content(pack_dir, str(body.get("file", "")), kind=kind, loader=p["loader"])
+    import modpack_link
+    file = str(body.get("file", ""))
+    if modpack_link.is_locked(pack_dir, kind, p["loader"], file):
+        raise ValueError("This comes with the modpack — Unlink the modpack to remove it (you can still turn it off)")
+    mods.remove_content(pack_dir, file, kind=kind, loader=p["loader"])
     return {"ok": True}
 
 
@@ -145,7 +153,8 @@ def post_update_all(query, body):
     except ValueError as e:
         return 400, {"error": str(e)}
     import details
-    skip = set(details.pins(pack_dir))
+    import modpack_link
+    skip = set(details.pins(pack_dir)) | modpack_link.locked_project_ids(pack_dir)
     return _background("Checking for updates…", lambda progress: mods.update_all_content(
         pack_dir, kind=kind, progress=progress, skip=skip, **p))
 
@@ -245,6 +254,55 @@ def post_import_modpack(query, body):
         pack = mrpack.install_mrpack_bytes(packs_api.GAME_DIR, data, progress=progress)
         packs_api.select(pack["folder"])
     return _background("Importing the modpack…", work)
+
+
+@api("GET", "/api/modpack-info")
+@_guarded
+def get_modpack_info(query, body):
+    import modpack_link
+    pack_dir, _p = _pack()
+    link = modpack_link.info(pack_dir)
+    if not link:
+        return {"linked": False}
+    return {"linked": True, "title": link.get("title"), "version_id": link.get("version_id"),
+            "version_number": link.get("version_number"), "project_id": link.get("project_id"),
+            "can_update": link["can_update"], "files": len(link.get("files") or {})}
+
+
+@api("GET", "/api/modpack-versions")
+@_guarded
+def get_modpack_versions(query, body):
+    import details
+    import modpack_link
+    pack_dir, _p = _pack()
+    link = modpack_link.info(pack_dir)
+    if not link or not link.get("project_id"):
+        return {"items": []}
+    return {"items": details.versions(link["project_id"])["items"]}
+
+
+@api("POST", "/api/modpack/update")
+def post_modpack_update(query, body):
+    import modpack_link
+    sel = packs_api.selected()
+    if sel is None:
+        return 400, {"error": packs_api.NO_PACK}
+    folder = sel[0]
+    version_id = str(body.get("version_id", ""))
+    import game
+    if game.STATE.get("busy"):
+        return 400, {"error": "Close Minecraft before updating the modpack"}
+    return _background("Updating the modpack…", lambda progress: modpack_link.update(
+        packs_api.GAME_DIR, folder, version_id, progress=progress))
+
+
+@api("POST", "/api/modpack/unlink")
+@_guarded
+def post_modpack_unlink(query, body):
+    import modpack_link
+    pack_dir, _p = _pack()
+    modpack_link.unlink(pack_dir)
+    return {"ok": True}
 
 
 @api("POST", "/api/task/dismiss")

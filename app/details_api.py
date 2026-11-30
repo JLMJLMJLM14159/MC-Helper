@@ -49,8 +49,14 @@ def post_install_version(query, body):
     except ValueError as e:
         return 400, {"error": str(e)}
     version_id = str(body.get("version_id", ""))
-    return mods_api._background("Installing that version…", lambda progress: details.install_version(
-        pack_dir, version_id, kind=kind, progress=progress, **p))
+
+    def work(progress):
+        import modpack_link
+        v = mods._api("GET", f"/version/{version_id}")
+        if v.get("project_id") in modpack_link.locked_project_ids(pack_dir):
+            raise mods.ModError("This comes with the modpack — Unlink the modpack to pick a different version")
+        return details.install_version(pack_dir, version_id, kind=kind, progress=progress, **p)
+    return mods_api._background("Installing that version…", work)
 
 
 @api("GET", "/api/pins")

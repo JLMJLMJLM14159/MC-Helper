@@ -141,3 +141,32 @@ class LiveDetails(unittest.TestCase):
         self.assertEqual(sorted(x.name for x in (d / "mods").iterdir()), sorted(set(r2["added"])))
         self.assertEqual(sorted(x.name for x in (packs.pack_dir(g, again["folder"]) / "mods").iterdir()),
                          sorted(x.name for x in (d / "mods").iterdir()))
+
+
+@unittest.skipUnless(os.environ.get("LIVE") == "1", "live Modrinth")
+class LiveModpackLink(unittest.TestCase):
+    def test_install_lock_add_and_change_version(self):
+        import details, modpack_link
+        mods.SUBMIT = None
+        g = Path(tempfile.mkdtemp())
+        with NetWorker({}):
+            pack = mrpack.install_modpack(g, "fabulously-optimized")
+            d = packs.pack_dir(g, pack["folder"])
+            locked_before = len(modpack_link.info(d)["files"])
+            added = mods.install(d / "mods", "journeymap", mc_version=pack["mc_version"], loader="fabric")
+            mine = added[0]
+            some_locked = sorted(modpack_link.info(d)["files"])[0].split("/", 1)[1]
+            if some_locked.endswith(".jar"):
+                mods.toggle(d / "mods", some_locked)
+            versions = [v for v in details.versions("fabulously-optimized")["items"]
+                        if v["id"] != modpack_link.info(d)["version_id"] and "fabric" in v["loaders"]]
+            target = versions[0]
+            modpack_link.update(g, pack["folder"], target["id"])
+        link = modpack_link.info(d)
+        print(f"\n  {pack['name']} {pack['mc_version']}: {locked_before} locked files; added {mine}; "
+              f"switched to {target['version_number']} ({link['files'].__len__()} locked files), MC {packs.get_pack(g, pack['folder'])['mc_version']}")
+        self.assertEqual(link["version_id"], target["id"])
+        self.assertTrue((d / "mods" / mine).is_file(), "your added mod is kept")
+        self.assertFalse(modpack_link.is_locked(d, "mod", "fabric", mine))
+        for rel in link["files"]:
+            self.assertTrue((d / rel).is_file() or Path(str(d / rel) + ".disabled").is_file(), rel)

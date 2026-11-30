@@ -80,6 +80,8 @@
   .clickable { cursor: pointer; }
   .clickable:hover { text-decoration: underline; }
   li.mod.off { opacity: .55; }
+  li.section-head { font-weight: 600; padding: 10px 0 4px; border-top: 1px solid var(--line); margin-top: 6px; }
+  li.section-head:first-child { border-top: 0; margin-top: 0; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
   #details .body { line-height: 1.6; overflow-wrap: anywhere; }
@@ -550,6 +552,7 @@ async function loadShaderBanner() {
 async function loadMods() {
   const k = kind;
   $('mods-note').textContent = 'Checking with Modrinth…';
+  await loadModpackInfo();
   try {
     // File names straight from disk first, so they show even before Modrinth answers.
     const local = await call('GET', `/api/installed?kind=${k}&local=1`);
@@ -567,24 +570,38 @@ async function loadMods() {
   }
 }
 
+function installedRow(m, k) {
+  const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…') : m.update
+    ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
+    : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
+  const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));
+  if (m.project_id) title.addEventListener('click', () => openDetails(m.project_id, k));
+  const sub = el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'));
+  const toggleBtn = k === 'mod' && !m.pending ? el('button', { onclick: () => toggleMod(m.file) }, m.disabled ? 'Turn on' : 'Turn off') : null;
+  if (m.locked) {
+    // Comes with the modpack: only turning off is allowed until the pack is unlinked.
+    return el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, icon(m.icon_url), el('div', { class: 'grow' }, title, sub),
+      el('span', { class: 'badge muted', title: 'Comes with the modpack — changes with modpack updates' }, '🔒'), toggleBtn);
+  }
+  const pin = m.pinned ? el('span', { class: 'badge muted', title: 'Update all skips this mod' }, '📌 Pinned') : null;
+  return el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, icon(m.icon_url), el('div', { class: 'grow' }, title, sub),
+    pin, m.disabled ? null : badge, toggleBtn, el('button', { onclick: () => removeItem(m) }, 'Remove'));
+}
+
 function renderInstalled(items, k) {
-    const list = $('mods');
-    list.dataset.kind = k;
-    list.replaceChildren();
-    for (const m of items) {
-      const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…') : m.update
-        ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
-        : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
-      const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));
-      if (m.project_id) title.addEventListener('click', () => openDetails(m.project_id, k));
-      const pin = m.pinned ? el('span', { class: 'badge muted', title: 'Update all skips this mod' }, '📌 Pinned') : null;
-      const toggleBtn = k === 'mod' && !m.pending ? el('button', { onclick: () => toggleMod(m.file) }, m.disabled ? 'Turn on' : 'Turn off') : null;
-      list.append(el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, icon(m.icon_url),
-        el('div', { class: 'grow' }, title, el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'))),
-        pin, m.disabled ? null : badge, toggleBtn,
-        el('button', { onclick: () => removeItem(m) }, 'Remove')));
-    }
-    $('update-all').hidden = !items.some((m) => m.update);
+  const list = $('mods');
+  list.dataset.kind = k;
+  list.replaceChildren();
+  const locked = items.filter((m) => m.locked);
+  const mine = items.filter((m) => !m.locked);
+  if (locked.length && modpackInfo && modpackInfo.linked) {
+    list.append(modpackHeader());
+    for (const m of locked) list.append(installedRow(m, k));
+    list.append(el('li', { class: 'section-head' }, 'Added by you'));
+    if (!mine.length) list.append(el('li', { class: 'muted', style: 'padding: 6px 0;' }, 'Nothing added yet — browse below.'));
+  }
+  for (const m of mine) list.append(installedRow(m, k));
+  $('update-all').hidden = !mine.some((m) => m.update && !m.disabled);
 }
 
 async function removeItem(m) {

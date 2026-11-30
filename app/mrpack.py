@@ -82,11 +82,14 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
         title = mods._api("GET", f"/project/{project_id}").get("title")
     except mods.ModError:
         title = None
-    return install_mrpack_bytes(game_dir, data, title=title, progress=progress)
+    return install_mrpack_bytes(game_dir, data, title=title, progress=progress,
+                                source={"project_id": version.get("project_id") or project_id, "version_id": version["id"],
+                                        "version_number": version.get("version_number")})
 
 
-def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = None, progress=None) -> dict:
-    """Install a .mrpack file's contents as a new pack (also used for 'Import .mrpack')."""
+def parse(data: bytes) -> dict:
+    """Open and check a .mrpack: loader, Minecraft version, files to download (paths checked),
+    override entries (paths checked) and size limits. Creates nothing."""
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
         index = json.loads(z.read("modrinth.index.json"))
@@ -115,7 +118,40 @@ def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = Non
     sizes = [z.getinfo(n).file_size for n in override_names] + [int(f.get("fileSize") or 0) for f in files]
     if any(size > MAX_FILE_BYTES for size in sizes) or sum(sizes) > MAX_TOTAL_BYTES:
         raise mods.ModError("This modpack is too large to install")
+    return {"zip": z, "index": index, "mc": mc, "loader": loader, "loader_version": loader_version,
+            "files": files, "override_names": override_names}
 
+
+def fetch_file(f: dict) -> bytes:
+    """Download one modpack file (allowed hosts only) and check its hash."""
+    urls = f.get("downloads") or []
+    if not urls:
+        raise mods.ModError(f"No download for {f['path']}")
+    content = _get(urls[0], meter=mods.relay.CONTENT_METER)
+    want = (f.get("hashes") or {}).get("sha1")
+    if want and hashlib.sha1(content).hexdigest() != want:
+        raise mods.ModError(f"Download was corrupted (hash mismatch): {f['path']}")
+    return content
+
+
+def override_items(parsed: dict):
+    """(relative path, content) for overrides, client-overrides last so they win."""
+    z = parsed["zip"]
+    for prefix in ("overrides/", "client-overrides/"):
+        for n in parsed["override_names"]:
+            if n.startswith(prefix):
+                yield n[len(prefix):], z.read(n)
+
+
+def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = None, progress=None,
+                         source: Optional[dict] = None) -> dict:
+    """Install a .mrpack file's contents as a new pack (also used for 'Import .mrpack').
+
+    The pack remembers which files came from the modpack (pack.json "modpack"), so they
+    show as locked; `source` is the Modrinth project/version it came from, if any."""
+    parsed = parse(data)
+    index, mc, loader, loader_version = parsed["index"], parsed["mc"], parsed["loader"], parsed["loader_version"]
+    files = parsed["files"]
     name = packs._check_name(title or index.get("name") or "Modpack")
     # Build the pack in a hidden folder; it only appears (renamed, with pack.json)
     # once everything is in place.
@@ -124,31 +160,31 @@ def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = Non
     pack_dir = root / f".installing-{uuid.uuid4().hex[:8]}"
     pack_dir.mkdir()
     mods.relay.CONTENT_METER.expect(sum(int(f.get("fileSize") or 0) for f in files))
+    link_files, link_overrides = {}, {}
     try:
         for i, f in enumerate(files, start=1):
             dest = _target(pack_dir, f["path"])
-            urls = f.get("downloads") or []
-            if not urls:
-                raise mods.ModError(f"No download for {f['path']}")
-            content = _get(urls[0], meter=mods.relay.CONTENT_METER)
-            want = (f.get("hashes") or {}).get("sha1")
-            if want and hashlib.sha1(content).hexdigest() != want:
-                raise mods.ModError(f"Download was corrupted (hash mismatch): {f['path']}")
+            content = fetch_file(f)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
+            link_files[_safe_rel(f["path"]).as_posix()] = hashlib.sha1(content).hexdigest()
             if progress:
                 progress(f"Downloading {dest.name}", i, len(files))
-        for prefix in ("overrides/", "client-overrides/"):  # client-overrides win
-            for n in override_names:
-                if n.startswith(prefix):
-                    dest = _target(pack_dir, n[len(prefix):])
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(z.read(n))
+        for rel, content in override_items(parsed):
+            dest = _target(pack_dir, rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+            link_overrides[_safe_rel(rel).as_posix()] = hashlib.sha1(content).hexdigest()
         (pack_dir / "mods").mkdir(exist_ok=True)
         folder = packs._unique_folder(game_dir, name)
+        src = source or {}
         packs._write(pack_dir, {"name": name, "mc_version": mc, "loader": loader,
                                 "loader_version": loader_version,
-                                "created": datetime.now().isoformat(timespec="seconds")})
+                                "created": datetime.now().isoformat(timespec="seconds"),
+                                "modpack": {"project_id": src.get("project_id"), "version_id": src.get("version_id"),
+                                            "version_number": src.get("version_number") or index.get("versionId"),
+                                            "title": title or index.get("name") or name,
+                                            "files": link_files, "overrides": link_overrides}})
         os.rename(pack_dir, root / folder)
     except BaseException:
         shutil.rmtree(pack_dir, ignore_errors=True)  # brand-new folder, never held user data

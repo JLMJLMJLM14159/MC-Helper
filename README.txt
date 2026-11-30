@@ -74,8 +74,17 @@ VANILLA MODPACKS
 
 FIND A MODPACK
 --------------
-The last tab searches Modrinth modpacks (Fabric, NeoForge, Forge). Installing
-one creates a new modpack in the box at the top with everything in it.
+The "Find a modpack" tab searches Modrinth modpacks (Fabric, NeoForge, Forge).
+Installing one creates a new modpack in the box at the top with everything in it.
+
+Like the Modrinth App, what came with the modpack is shown in its own locked
+section ("From the modpack"): you can turn those mods off, but not remove or
+change them. Anything you install afterwards appears under "Added by you".
+- Update modpack: switch to another version of the modpack. Your added mods,
+  worlds and config files you changed are kept. (If the new version uses a
+  different Minecraft version, run Update all for your added mods.)
+- Unlink: turns everything into normal content you can change freely; the
+  modpack can't be updated after that.
 
 DETAILS PAGES
 -------------
