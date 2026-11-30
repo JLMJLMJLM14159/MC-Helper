@@ -76,6 +76,8 @@ function renderDetails() {
     if (dv.kind === 'modpack') contentAction('POST', '/api/install-modpack', { project_id: p.id });
     else contentAction('POST', '/api/install', { kind: dv.kind, project_id: p.id });
   });
+  const elsewhereBtn = dv.kind === 'modpack'
+    ? el('button', { onclick: () => openElsewhere('/api/elsewhere/modpack', { project_id: p.id }) }, 'Download elsewhere…') : null;
   const links = [['Source', p.source_url], ['Issues', p.issues_url], ['Wiki', p.wiki_url], ['Discord', p.discord_url]]
     .filter(([, url]) => url).map(([label, url]) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label));
   const header = el('div', { class: 'row', style: 'align-items: flex-start; gap: 14px; margin: 10px 0;' },
@@ -92,7 +94,7 @@ function renderDetails() {
         el('span', { class: 'chip' }, `Minecraft ${versionRange(p.game_versions)}`),
         ...(p.categories || []).map((c) => el('span', { class: 'chip' }, c))),
       links.length ? el('div', { class: 'row', style: 'margin-top: 6px; gap: 12px;' }, ...links) : null),
-    installBtn);
+    el('div', { style: 'display: grid; gap: 6px;' }, installBtn, elsewhereBtn));
   const subTabs = [['description', 'Description'], ['versions', 'Versions'], ['gallery', `Gallery (${(p.gallery || []).length})`],
     ['dependencies', 'Dependencies'], ...(dv.kind === 'modpack' ? [['included', 'Included mods']] : [])];
   const bar = el('div', { class: 'tabs', role: 'tablist' }, ...subTabs.map(([key, label]) => {
@@ -491,8 +493,80 @@ async function openSkin() {
   $(skin.variant === 'slim' ? 'skin-slim' : 'skin-classic').checked = true;
 }
 
+// ---------- download elsewhere ----------
+async function openElsewhere(path, body) {
+  const area = $('elsewhere-area');
+  area.replaceChildren(el('button', { onclick: closeOverlays }, '← Back'), el('h2', {}, 'Download elsewhere'),
+    el('p', { class: 'muted' }, 'Making the download list…'));
+  showOverlay('elsewhere-area');
+  if (path) await contentAction('POST', path, body || {});
+  else loadElsewhere();
+}
+
+function saveText(name, text) {
+  const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+async function loadElsewhere() {
+  const area = $('elsewhere-area');
+  let st;
+  try { st = await call('GET', '/api/elsewhere'); } catch (e) { area.append(el('p', { class: 'banner err' }, e.message)); return; }
+  if (state.task && state.task.active) return;  // still making the list
+  const head = [el('button', { onclick: closeOverlays }, '← Back'), el('h2', {}, 'Download elsewhere')];
+  if (!st.exists) { area.replaceChildren(...head, el('p', { class: 'muted' }, 'No download list yet.')); return; }
+  if (!st.count) {
+    area.replaceChildren(...head, el('p', {}, `${st.title}: everything is already downloaded — nothing to fetch.`));
+    return;
+  }
+  const copyBtn = el('button', {}, 'Copy');
+  copyBtn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(st.command); copyBtn.textContent = 'Copied'; } catch (_) { copyBtn.textContent = 'Copy failed'; }
+    setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
+  });
+  const result = el('p', { class: 'muted' }, `${st.ready || 0} of ${st.count} files are ready.`);
+  const importBtn = el('button', { class: 'primary' }, 'Add files from inbox');
+  importBtn.addEventListener('click', async () => {
+    importBtn.disabled = true;
+    try {
+      const r = await call('POST', '/api/elsewhere/import');
+      const s2 = r.status || {};
+      result.textContent = `Added ${r.added} files. ${s2.ready} of ${s2.count} files are ready.`
+        + (s2.missing_count ? ` Still missing ${s2.missing_count} (e.g. ${(s2.missing || []).slice(0, 3).join(', ')}) — run the command again for those.` : ' Now click Play / Install as usual.');
+    } catch (e) { result.textContent = e.message; }
+    importBtn.disabled = false;
+  });
+  area.replaceChildren(...head,
+    el('p', {}, el('b', {}, st.title), ` · ${st.count.toLocaleString()} files · ${fmtBytes(st.size || 0)}`),
+    el('ol', {},
+      el('li', {}, 'Save the list and take it to a computer/network without the slowdown: ',
+        el('button', { onclick: async () => saveText('mc-download.txt', (await call('GET', '/api/elsewhere/list')).text) }, 'Save list'),
+        ' ', el('button', { onclick: () => call('POST', '/api/elsewhere/open', { which: 'list' }) }, 'Show list file')),
+      el('li', {}, 'In that folder, run (Windows 10/11 already has curl):',
+        el('div', { class: 'row', style: 'margin-top: 6px;' }, el('code', { class: 'cmd' }, st.command), copyBtn),
+        el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 4px;' }, `Mac / Linux: ${st.command_other}`)),
+      el('li', {}, 'Bring back the "files" folder it makes (or a .zip of it) and put it in MC Helper\'s inbox folder: ',
+        el('button', { onclick: () => call('POST', '/api/elsewhere/open', { which: 'inbox' }) }, 'Open inbox folder')),
+      el('li', {}, importBtn, ' ', result),
+      el('li', {}, 'Click Play / Install as usual — files you brought back are used instead of downloading through Firefox.'
+        + ' (Forge and NeoForge may need a second, small list after that.)')));
+}
+
+$('play-elsewhere').addEventListener('click', () => openElsewhere('/api/elsewhere/play'));
+
+async function loadParallel() {
+  try { $('parallel').value = (await call('GET', '/api/settings')).parallel; } catch (_) {}
+}
+$('parallel-save').addEventListener('click', async () => {
+  try { $('parallel').value = (await call('POST', '/api/settings', { parallel: Number($('parallel').value) })).parallel; }
+  catch (e) { showError(e.message); }
+});
+
 // ---------- startup ----------
 selectTab('mod');
+loadParallel();
 loadPacks();
 poll();
 setInterval(poll, 1000);

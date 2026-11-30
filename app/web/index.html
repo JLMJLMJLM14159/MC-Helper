@@ -99,6 +99,9 @@
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
   .grid2 label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
   textarea { font: inherit; width: 100%; min-height: 80px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .cmd { font: 13px/1.4 ui-monospace, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; flex: 1 1 300px; }
+  #elsewhere-area ol { padding-left: 1.3em; list-style: decimal; }
+  #elsewhere-area li { margin: 10px 0; }
   .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
 </style>
@@ -161,6 +164,7 @@
     </section>
     <section class="card play">
       <button id="play" class="primary">▶ Play</button>
+      <button id="play-elsewhere" class="link" title="Get a list of the game's files to download on another network">Download elsewhere…</button>
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
       <div id="pct" class="muted" hidden></div>
@@ -173,6 +177,11 @@
         <div class="bar" style="max-width: none;"><div></div></div>
       </div>
       <p id="task-idle" class="muted" style="margin: 0; font-size: 13px;">Nothing downloading.</p>
+      <div class="row" style="margin-top: 10px; font-size: 13px;">
+        <label class="muted">Parallel downloads <input id="parallel" type="number" min="1" max="32" style="width: 4.5em;"></label>
+        <button id="parallel-save">Save</button>
+      </div>
+      <p class="muted" style="margin: 4px 0 0; font-size: 12px;">More at once can be faster if your VPN slows each connection.</p>
     </section>
   </aside>
   <section id="content" class="card">
@@ -187,6 +196,7 @@
     </div>
     <div id="details" hidden></div>
     <div id="skin-area" hidden></div>
+    <div id="elsewhere-area" hidden></div>
     <div id="pack-area" hidden></div>
     <div id="log-area" hidden>
       <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
@@ -768,6 +778,7 @@ function renderTask() {
     handledTaskSeq = t.seq;
     if (t.error) showError(t.error);
     if (kind === 'modpack') loadPacks();  // a new pack was created and selected
+    if (!$('elsewhere-area').hidden) loadElsewhere();
     refreshContent();
   }
 }

@@ -257,7 +257,7 @@ def make_server(port: int = config.PORT, relay_obj: Optional[relay.Relay] = None
 def main() -> None:
     logbuf.configure(config.ROOT / "logs" / "mc-helper.log")
     try:
-        relay.set_parallel(int(config.load_config().get("parallel") or 6))
+        relay.set_parallel(int(config.load_config().get("parallel") or relay.DEFAULT_PARALLEL))
     except (ValueError, TypeError):
         pass
     logbuf.add("helper", "MC Helper started")
@@ -268,6 +268,7 @@ def main() -> None:
     import details_api  # noqa: F401  registers API routes
     import worlds_api  # noqa: F401  registers API routes
     import extras_api  # noqa: F401  registers API routes
+    import elsewhere_api  # noqa: F401  registers API routes
     try:
         migrated = packs.migrate_legacy(config.GAME_DIR)
     except OSError as e:

@@ -9,7 +9,7 @@ const SERVER = 'http://127.0.0.1:7878';
 // How many downloads run at once. MC Helper sends its "parallel downloads" setting with
 // every reply; tests can pin it with globalThis.MC_HELPER_WORKERS.
 const FIXED_PARALLEL = typeof globalThis.MC_HELPER_WORKERS === 'number' ? globalThis.MC_HELPER_WORKERS : null;
-let parallel = FIXED_PARALLEL || 6;
+let parallel = FIXED_PARALLEL || 16;
 let active = 0;
 
 // Only these sites can be fetched on the local program's behalf.

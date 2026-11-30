@@ -8,3 +8,5 @@ dist/
 logs/
 exports/
 backups/
+inbox/
+download-elsewhere/

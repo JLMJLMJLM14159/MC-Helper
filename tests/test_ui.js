@@ -84,6 +84,12 @@ async function withPage(apiState, fn, viewport) {
     if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
     QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/project') return json(PROJECT);
+    if (u.pathname === '/api/settings') return json({ parallel: 6 });
+    if (u.pathname === '/api/elsewhere') return json({ exists: true, title: 'Play Survival+', count: 4123, size: 734003200,
+      command: 'curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt', command_other: 'curl --parallel …',
+      ready: 0, missing: ['abc'], missing_count: 4123, inbox: 'C:/mc-helper/inbox', list_dir: 'C:/mc-helper/download-elsewhere' });
+    if (u.pathname === '/api/elsewhere/list') return json({ text: 'url = "https://x"\noutput = "files/abc"\n' });
+    if (u.pathname === '/api/elsewhere/import') return json({ added: 4123, already: 0, status: { exists: true, count: 4123, ready: 4123, missing: [], missing_count: 0 } });
     if (u.pathname === '/api/modpack-info') return json(MODPACK_INFO);
     if (u.pathname === '/api/modpack-versions') return json({ items: [
       { id: 'fo-2', name: 'FO 2.0', version_number: '2.0', version_type: 'release', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-29T00:00:00Z' },
@@ -604,6 +610,35 @@ const tests = {
         assert.ok(posts.some((p) => p.path === '/api/modpack/unlink'));
       });
     } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; }
+  },
+  async 'download elsewhere: make list, copy command, save list, give files back'() {
+    await withPage(state(), async (page, posts, setState) => {
+      await page.waitForTimeout(500);
+      await page.getByRole('button', { name: 'Download elsewhere…' }).click();
+      await page.waitForTimeout(300);
+      assert.ok(posts.some((p) => p.path === '/api/elsewhere/play'));
+      await page.getByText('Making the download list…').waitFor({ timeout: 2000 });
+      setState(state({ task: { seq: 7, active: false, label: 'Listed 4123 files', done: 1, total: 1, error: null } }));
+      await page.getByText('4,123 files').waitFor({ timeout: 3000 });
+      await page.getByText('700.0 MB').waitFor({ timeout: 2000 });
+      await page.getByText('curl.exe --parallel').waitFor({ timeout: 2000 });
+      await page.locator('#elsewhere-area').getByRole('button', { name: 'Copy' }).click();
+      const copied = await page.evaluate(() => window.__copied);
+      assert.ok(copied.some((c) => c.startsWith('curl.exe --parallel')));
+      const dl = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Save list' }).click();
+      assert.strictEqual((await dl).suggestedFilename(), 'mc-download.txt');
+      await page.getByRole('button', { name: 'Add files from inbox' }).click();
+      await page.getByText('4123 of 4123 files are ready').waitFor({ timeout: 3000 });
+    });
+  },
+  async 'parallel downloads setting saves'() {
+    await withPage(state(), async (page, posts) => {
+      await page.locator('#parallel').fill('16');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/settings').body, { parallel: 16 });
+    });
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

@@ -172,11 +172,11 @@ class BatchRouteTests(ServerTests):
         self.assertEqual(len(jobs), 3)
         for j in jobs:
             self.req("POST", f"/relay/result/{j['id']}", body=b"ok", headers={"X-MC-Helper": "1", "X-Relay-Status": "200"})
-        relay.set_parallel(6)
+        relay.set_parallel(relay.DEFAULT_PARALLEL)
 
     def test_parallel_setting_route(self):
         import server
         status, body = server.API[("POST", "/api/settings")]({}, {"parallel": 16})
         self.assertEqual((status, server.API[("GET", "/api/settings")]({}, {})[1]["parallel"]), (200, 16))
         self.assertEqual(server.API[("POST", "/api/settings")]({}, {"parallel": 99})[0], 400)
-        server.API[("POST", "/api/settings")]({}, {"parallel": 6})
+        server.API[("POST", "/api/settings")]({}, {"parallel": relay.DEFAULT_PARALLEL})

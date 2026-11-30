@@ -27,7 +27,12 @@ def _submit(method, url, headers, body, timeout=120, meter=None):
 
 
 def _fetch_file(file: dict) -> bytes:
-    """Download one file through the relay, counted on the content progress bar."""
+    """Download one file through the relay, counted on the content progress bar
+    (or use a copy given back through 'Download elsewhere')."""
+    import store
+    cached = store.pop_bytes((file.get("hashes") or {}).get("sha1"))
+    if cached is not None:
+        return cached
     relay.CONTENT_METER.expect(file.get("size") or 0)
     try:
         status, _, data = _submit("GET", file["url"], {}, None, timeout=600, meter=relay.CONTENT_METER)

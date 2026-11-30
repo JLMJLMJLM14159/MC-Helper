@@ -117,6 +117,21 @@ SKIN
 "Change skin" next to your name: upload a 64x64 PNG (classic or slim arms)
 or reset to the default skin.
 
+SLOW DOWNLOADS
+--------------
+- Parallel downloads (left column, under Downloads): how many files download at
+  once through Firefox (default 16, up to 32). More can be faster when your VPN
+  slows each connection down.
+- Download elsewhere: next to Play, and on a modpack's page. MC Helper makes a
+  list of every file it still needs (mc-download.txt). On a computer/network
+  without the slowdown, put the list in a folder and run:
+      curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt
+  (Windows 10/11 already has curl; on Mac/Linux use "curl".) Copy the "files"
+  folder it makes (or a .zip of it) into MC Helper's "inbox" folder and click
+  "Add files from inbox". Then click Play / Install as usual: files you brought
+  back are used instead of downloading. Forge/NeoForge may need a second, small
+  list after the first one.
+
 LOG
 ---
 The Log tab shows what MC Helper is doing (downloads, sign-in, errors, the

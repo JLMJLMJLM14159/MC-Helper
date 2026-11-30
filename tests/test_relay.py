@@ -249,10 +249,11 @@ class BatchTests(unittest.TestCase):
 
     def test_parallel_setting_drives_download_threads(self):
         import config
-        self.assertEqual(relay.parallel(), 6)
+        self.assertEqual(relay.parallel(), relay.DEFAULT_PARALLEL)
+        self.assertEqual(relay.DEFAULT_PARALLEL, 16)
         relay.set_parallel(20)
         self.assertEqual(relay.parallel(), 20)
         for bad in (0, 33, "x"):
             with self.assertRaises(ValueError):
                 relay.set_parallel(bad)
-        relay.set_parallel(6)
+        relay.set_parallel(relay.DEFAULT_PARALLEL)

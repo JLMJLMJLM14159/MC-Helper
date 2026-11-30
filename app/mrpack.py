@@ -123,7 +123,12 @@ def parse(data: bytes) -> dict:
 
 
 def fetch_file(f: dict) -> bytes:
-    """Download one modpack file (allowed hosts only) and check its hash."""
+    """Download one modpack file (allowed hosts only) and check its hash. Uses a copy
+    given back through 'Download elsewhere' when there is one."""
+    import store
+    cached = store.pop_bytes((f.get("hashes") or {}).get("sha1"))
+    if cached is not None:
+        return cached
     urls = f.get("downloads") or []
     if not urls:
         raise mods.ModError(f"No download for {f['path']}")

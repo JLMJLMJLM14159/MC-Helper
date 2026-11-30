@@ -170,3 +170,32 @@ class LiveModpackLink(unittest.TestCase):
         self.assertFalse(modpack_link.is_locked(d, "mod", "fabric", mine))
         for rel in link["files"]:
             self.assertTrue((d / rel).is_file() or Path(str(d / rel) + ".disabled").is_file(), rel)
+
+
+@unittest.skipUnless(os.environ.get("LIVE") == "1", "live")
+class LiveElsewhere(unittest.TestCase):
+    def test_real_play_list_and_real_curl(self):
+        import subprocess, store, elsewhere, relay as relay_mod, loaders
+        g = Path(tempfile.mkdtemp())
+        store.configure(g / "cache")
+        pack = {"mc_version": "1.21.1", "loader": "vanilla", "loader_version": "1.21.1"}
+        with NetWorker({}):
+            v = loaders.make_version(pack, g / "game", g / "game" / "packs" / "t")
+            v.set_auth_offline("T", None)
+            with relay_mod.collecting() as entries:
+                try:
+                    v.install()
+                except relay_mod.Collected:
+                    pass
+        plan = elsewhere.save_plan(g / "plan", "Play test", entries[:25])
+        print(f"\n  full list for vanilla 1.21.1: {len(entries)} files, {sum(int(e['size'] or 0) for e in entries)/1048576:.0f} MB; curl test on 25")
+        self.assertGreater(len(entries), 3000)
+        out = subprocess.run(["curl", "--parallel", "--parallel-max", "8", "--create-dirs", "--fail", "--retry", "3", "-s", "-K", "mc-download.txt"],
+                             cwd=g / "plan", capture_output=True, text=True, timeout=300)
+        self.assertEqual(out.returncode, 0, out.stderr[-500:])
+        (g / "inbox").mkdir()
+        os.replace(g / "plan" / "files", g / "inbox" / "files")
+        r = store.import_inbox(g / "inbox")
+        st = elsewhere.status(g / "plan")
+        print(f"  curl fetched {r['added']} files; ready {st['ready']} of {st['count']}")
+        self.assertEqual((st["ready"], st["count"]), (25, 25))
