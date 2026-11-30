@@ -200,14 +200,17 @@ if __name__ == "__main__":
 class ModsApiTests(unittest.TestCase):
 
     def setUp(self):
-        import server, mods_api, packs_api, packs
-        self.server = server
+        import server, mods_api, packs_api, packs, tasks
+        self.server, self.mods_api, self.tasks = server, mods_api, tasks
         self.g = Path(tempfile.mkdtemp())
         packs_api.GAME_DIR = self.g
         packs_api.CONFIG_PATH = self.g / "config.json"
+        mods_api.RUN = lambda fn: fn()  # background work runs inline in tests
+        tasks.finish()
         self.mr = FakeModrinth()
         mods.SUBMIT = self.mr
         self.mr.add("sodium", "Sodium", "so-1", "sodium-1.jar", b"SO1")
+        self.mr.add("veins", "Veins DP", "v1", "veins.zip", b"V", loaders=("datapack",), kind="datapack")
         self.packs, self.packs_api = packs, packs_api
 
     def select_new(self, mc="1.21.1", loader="fabric"):
@@ -218,35 +221,63 @@ class ModsApiTests(unittest.TestCase):
     def call(self, method, path, query=None, body=None):
         return self.server.API[(method, path)](query or {}, body or {})
 
-    def test_install_then_list_then_search_marks_installed(self):
+    def test_install_runs_as_task_then_lists_and_browse_marks_installed(self):
         p = self.select_new()
-        self.assertEqual(self.call("POST", "/api/install", body={"project_id": "sodium"}), (200, {"added": ["sodium-1.jar"]}))
+        self.assertEqual(self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium"}), (200, {"started": True}))
+        t = self.tasks.snapshot()
+        self.assertEqual((t["active"], t["error"], t["done"], t["total"]), (False, None, 1, 1))
         self.assertTrue((self.g / "packs" / p["folder"] / "mods" / "sodium-1.jar").exists())
-        status, listed = self.call("GET", "/api/mods")
-        self.assertEqual([m["file"] for m in listed["mods"]], ["sodium-1.jar"])
-        status, found = self.call("GET", "/api/search", {"q": "sod"})
-        self.assertTrue(found["results"][0]["installed"])
+        status, listed = self.call("GET", "/api/installed", {"kind": "mod"})
+        self.assertEqual([m["file"] for m in listed["items"]], ["sodium-1.jar"])
+        status, found = self.call("GET", "/api/browse", {"kind": "mod", "q": "sod", "page": "1", "sort": "downloads"})
+        self.assertTrue(found["hits"][0]["installed"])
+        self.assertEqual((found["page"], found["pages"]), (1, 1))
+
+    def test_second_download_refused_while_one_runs(self):
+        self.select_new()
+        self.tasks.start("busy", 1)
+        status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium"})
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "Another download is still running")
+        self.tasks.finish()
+
+    def test_datapack_needing_world_reported_on_task(self):
+        p = self.select_new()
+        (self.g / "packs" / p["folder"] / "saves" / "W1").mkdir(parents=True)
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins"})
+        t = self.tasks.snapshot()
+        self.assertEqual((t["error"], t.get("needs_world")), (None, {"project_id": "veins", "worlds": ["W1"]}))
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "world": "W1"})
+        self.assertTrue((self.g / "packs" / p["folder"] / "saves" / "W1" / "datapacks" / "veins.zip").exists())
+        self.assertIsNone(self.tasks.snapshot().get("needs_world"))
 
     def test_pack_loader_and_version_used(self):
         self.select_new(mc="1.20.1", loader="neoforge")
         self.mr.expect = (["neoforge"], ["1.20.1"])
-        status, found = self.call("GET", "/api/search", {"q": "sod"})
+        status, found = self.call("GET", "/api/browse", {"kind": "mod", "q": "sod"})
         self.assertEqual(status, 200)
 
     def test_no_pack_selected(self):
-        for method, path, body in [("GET", "/api/mods", None), ("POST", "/api/install", {"project_id": "sodium"})]:
+        for method, path, body in [("GET", "/api/installed", None), ("POST", "/api/install", {"kind": "mod", "project_id": "sodium"})]:
             status, body = self.call(method, path, body=body)
             self.assertEqual(status, 400)
             self.assertEqual(body["error"], "Create a modpack first")
 
-    def test_errors_are_400_with_message(self):
+    def test_errors(self):
         self.select_new()
-        status, body = self.call("POST", "/api/remove", body={"file": "../x.jar"})
+        status, body = self.call("POST", "/api/remove", body={"kind": "mod", "file": "../x.jar"})
         self.assertEqual(status, 400)
         self.mr.titles["old"] = "Old"
-        status, body = self.call("POST", "/api/install", body={"project_id": "old"})
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "old"})
+        self.assertIn("1.21.1", self.tasks.snapshot()["error"])
+        status, body = self.call("GET", "/api/installed", {"kind": "weird"})
         self.assertEqual(status, 400)
-        self.assertIn("1.21.1", body["error"])
+
+    def test_state_includes_task(self):
+        state = {}
+        for provider in self.server.STATE_PROVIDERS:
+            state.update(provider())
+        self.assertIn("task", state)
 
 
 class ProgressTests(unittest.TestCase):

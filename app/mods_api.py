@@ -1,20 +1,33 @@
-"""Page-facing API routes for mods."""
+"""Page-facing API for mods, resource packs, shaders and data packs in the selected pack.
+
+Installs and updates run in the background as one `tasks` task the page polls."""
 import threading
 
 import mods
 import packs_api
-from server import api
+import tasks
+from server import api, STATE_PROVIDERS
 
-_lock = threading.Lock()  # one mod operation at a time
+RUN = lambda fn: threading.Thread(target=fn, daemon=True).start()  # noqa: E731  (replaced in tests)
+_lock = threading.Lock()  # quick operations (list, remove) one at a time
+
+BUSY = "Another download is still running"
 
 
 def _pack():
-    """(mods_dir, {"mc_version", "loader"}) for the selected pack."""
+    """(pack_dir, {"mc_version", "loader"}) for the selected pack."""
     sel = packs_api.selected()
     if sel is None:
         raise ValueError(packs_api.NO_PACK)
     _folder, pack, work_dir = sel
-    return work_dir / "mods", {"mc_version": pack["mc_version"], "loader": pack["loader"]}
+    return work_dir, {"mc_version": pack["mc_version"], "loader": pack["loader"]}
+
+
+def _kind(query_or_body) -> str:
+    kind = str(query_or_body.get("kind") or "mod")
+    if kind not in mods.KIND_FOLDERS:
+        raise ValueError(f"Unknown kind: {kind}")
+    return kind
 
 
 def _guarded(fn):
@@ -25,48 +38,111 @@ def _guarded(fn):
             except (mods.ModError, ValueError) as e:
                 return 400, {"error": str(e)}
             except PermissionError:
-                return 400, {"error": "A mod file is in use — close Minecraft first"}
+                return 400, {"error": "A file is in use — close Minecraft first"}
     return wrapper
 
 
-@api("GET", "/api/mods")
-@_guarded
-def get_mods(query, body):
-    mods_dir, p = _pack()
-    return {"mods": mods.list_mods(mods_dir, **p)}
+def _background(label: str, work, project_id=None):
+    """Start `work(progress)` as the one content task; returns an API response."""
+    if not tasks.start(label, 1):
+        return 409, {"error": BUSY}
+
+    def run():
+        try:
+            work(lambda lbl, done, total: tasks.step(lbl, done, total))
+            tasks.finish()
+        except mods.NeedsWorld as e:
+            tasks.finish()
+            tasks.TASK["needs_world"] = {"project_id": project_id, "worlds": e.worlds}
+        except (mods.ModError, ValueError) as e:
+            tasks.finish(str(e))
+        except PermissionError:
+            tasks.finish("A file is in use — close Minecraft first")
+        except Exception as e:  # keep the page informed rather than silent
+            tasks.finish(f"Something went wrong: {e}")
+    tasks.TASK.pop("needs_world", None)
+    RUN(run)
+    return 200, {"started": True}
 
 
-@api("GET", "/api/search")
+@api("GET", "/api/installed")
 @_guarded
-def get_search(query, body):
-    q = (query.get("q") or "").strip()
-    if not q:
-        return {"results": []}
-    mods_dir, p = _pack()
-    results = mods.search(q, **p)
-    installed = mods._installed_project_ids(mods_dir)
-    for r in results:
-        r["installed"] = r["project_id"] in installed
-    return {"results": results}
+def get_installed(query, body):
+    kind = _kind(query)
+    pack_dir, p = _pack()
+    return {"items": mods.list_installed(pack_dir, kind=kind, **p)}
+
+
+@api("GET", "/api/browse")
+@_guarded
+def get_browse(query, body):
+    kind = str(query.get("kind") or "mod")
+    if kind == "modpack":
+        res = mods.browse(query.get("q", ""), kind="modpack", mc_version="", loader="",
+                          sort=query.get("sort", "downloads"), page=int(query.get("page") or 1))
+        return res
+    kind = _kind(query)
+    pack_dir, p = _pack()
+    res = mods.browse(query.get("q", ""), kind=kind, sort=query.get("sort", "downloads"),
+                      page=int(query.get("page") or 1), **p)
+    installed = mods.installed_project_ids(pack_dir, kind=kind)
+    for h in res["hits"]:
+        h["installed"] = h["project_id"] in installed
+    return res
 
 
 @api("POST", "/api/install")
-@_guarded
 def post_install(query, body):
-    mods_dir, p = _pack()
-    return {"added": mods.install(mods_dir, str(body.get("project_id", "")), **p)}
+    try:
+        kind = _kind(body)
+        pack_dir, p = _pack()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    project_id = str(body.get("project_id", ""))
+    world = body.get("world")
+    return _background("Starting download…", lambda progress: mods.install_content(
+        pack_dir, project_id, kind=kind, world=world, progress=progress, **p), project_id)
 
 
 @api("POST", "/api/remove")
 @_guarded
 def post_remove(query, body):
-    mods_dir, _p = _pack()
-    mods.remove(mods_dir, str(body.get("file", "")))
+    kind = _kind(body)
+    pack_dir, _p = _pack()
+    mods.remove_content(pack_dir, str(body.get("file", "")), kind=kind)
     return {"ok": True}
 
 
 @api("POST", "/api/update-all")
-@_guarded
 def post_update_all(query, body):
-    mods_dir, p = _pack()
-    return {"updated": mods.update_all(mods_dir, **p)}
+    try:
+        kind = _kind(body)
+        pack_dir, p = _pack()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    return _background("Checking for updates…", lambda progress: mods.update_all_content(
+        pack_dir, kind=kind, progress=progress, **p))
+
+
+@api("GET", "/api/shader-support")
+@_guarded
+def get_shader_support(query, body):
+    pack_dir, p = _pack()
+    return mods.shader_support(pack_dir, **p)
+
+
+@api("POST", "/api/install-shader-mod")
+def post_install_shader_mod(query, body):
+    try:
+        pack_dir, p = _pack()
+        support = mods.shader_support(pack_dir, **p)
+    except (ValueError, mods.ModError) as e:
+        return 400, {"error": str(e)}
+    if not support["mod"]:
+        return 400, {"error": "No shader mod is available for this modpack's version and loader"}
+    slug = support["mod"]
+    return _background(f"Installing {slug}…", lambda progress: mods.install_content(
+        pack_dir, mods._project_id(slug) or slug, kind="mod", progress=progress, **p))
+
+
+STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot()})
