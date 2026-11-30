@@ -1,0 +1,6 @@
+.superpowers/
+__pycache__/
+game/
+*.part
+config.json
+dist/
