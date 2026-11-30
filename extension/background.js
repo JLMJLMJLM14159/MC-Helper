@@ -6,7 +6,7 @@
 // for testing.
 
 const SERVER = 'http://127.0.0.1:7878';
-const WORKERS = 6;
+const WORKERS = typeof globalThis.MC_HELPER_WORKERS === 'number' ? globalThis.MC_HELPER_WORKERS : 6;
 
 // Only these sites can be fetched on the local program's behalf.
 const ALLOWED_HOSTS = [
