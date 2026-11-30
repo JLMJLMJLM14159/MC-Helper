@@ -42,11 +42,25 @@ mods, settings and worlds. Pick one in the box at the top; "+ New" makes one.
   game\deleted-packs\ - nothing is erased, worlds included.
 - Your old 1.21.1 setup was moved into the pack "1.21.1 Fabric".
 
-MODS
-----
-Search, install, remove and "Update all" on the same page, for the selected
-modpack's version and loader. Jars you put in the pack's mods folder yourself
-also show up.
+MODS, RESOURCE PACKS, SHADERS, DATA PACKS
+-----------------------------------------
+Tabs under the Play button. Each shows what's installed in the selected
+modpack and lets you browse Modrinth: leave the search box empty to see the
+most popular, pick a sort, and use the page numbers to see everything.
+- Mods go in mods\ (required dependencies are added automatically).
+- Resource packs go in resourcepacks\, shaders in shaderpacks\.
+  Shaders need Iris (Fabric/NeoForge) or Oculus (Forge); the Shaders tab
+  offers to install it.
+- Data packs work in every world of the modpack: if the data pack has a mod
+  version it goes in mods\, otherwise MC Helper installs the Paxi mod and puts
+  the data pack in config\paxi\datapacks\. Only if neither is possible does it
+  ask which world to put it in.
+- A progress bar shows downloads (counted in files, not megabytes).
+
+FIND A MODPACK
+--------------
+The last tab searches Modrinth modpacks (Fabric, NeoForge, Forge). Installing
+one creates a new modpack in the box at the top with everything in it.
 
 GOOD TO KNOW
 ------------
