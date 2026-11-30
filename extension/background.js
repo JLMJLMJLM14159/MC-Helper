@@ -24,6 +24,10 @@ const ALLOWED_HOSTS = [
   'maven.fabricmc.net',
   'api.modrinth.com',
   'cdn.modrinth.com',
+  'maven.neoforged.net',
+  'maven.minecraftforge.net',
+  'files.minecraftforge.net',
+  'repo1.maven.org',
 ];
 
 // Headers fetch() won't let us set (or that we shouldn't forward).

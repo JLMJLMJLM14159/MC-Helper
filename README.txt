@@ -30,10 +30,23 @@ EVERY TIME
 4. Click Play. The first time it downloads about 1 GB through Firefox, so it
    takes a while. Keep Firefox open until the game starts.
 
+MODPACKS
+--------
+Each modpack has its own Minecraft version, loader (Fabric, NeoForge or Forge),
+mods, settings and worlds. Pick one in the box at the top; "+ New" makes one.
+- Fabric: Minecraft 1.14 and newer. NeoForge: 1.20.1 and newer.
+  Forge: 1.12.2 and newer.
+- Files: game\packs\<pack>\ (mods, config, saves, options.txt, pack.json).
+  The game itself, libraries and Java are shared in game\ and downloaded once.
+- Duplicate copies the mods and config (not worlds). Delete moves the pack to
+  game\deleted-packs\ - nothing is erased, worlds included.
+- Your old 1.21.1 setup was moved into the pack "1.21.1 Fabric".
+
 MODS
 ----
-Search, install, remove and "Update all" on the same page. Mods are kept in
-game\mods. Jars you put there yourself also show up.
+Search, install, remove and "Update all" on the same page, for the selected
+modpack's version and loader. Jars you put in the pack's mods folder yourself
+also show up.
 
 GOOD TO KNOW
 ------------
@@ -43,3 +56,6 @@ GOOD TO KNOW
 - Memory: edit config.json (created after first sign-in), e.g. "memory": "6G".
 - Everything lives in this folder. Delete the folder to remove it all.
 - Uses PortableMC 4.4.1 (GPL-3.0, app\portablemc\LICENSE) for sign-in and launching.
+  This copy is modified: changes in app\portablemc\forge.py are marked
+  "mc-helper patch" (newer Forge/NeoForge installers; Mojang mappings
+  downloaded through Firefox).
