@@ -22,6 +22,7 @@ relay.install_into_portablemc()  # before anything imports portablemc.auth/stand
 import config  # noqa: E402
 
 LONG_POLL_SECONDS = 25.0
+VENDOR_FILES = {"marked.umd.js", "purify.min.js"}  # bundled open-source libraries for the page
 MAX_BODY = 512 * 1024 * 1024
 
 # API registry: (method, path) -> fn(query: dict, body: dict) -> (status, json-able)
@@ -133,6 +134,13 @@ class Handler(BaseHTTPRequestHandler):
                 "X-Frame-Options": "DENY",
                 "Content-Security-Policy": "frame-ancestors 'none'"})
             return
+        if path.startswith("/vendor/"):
+            name = path[len("/vendor/"):]
+            if name in VENDOR_FILES:
+                self._send(200, (APP_DIR / "web" / "vendor" / name).read_bytes(), "application/javascript; charset=utf-8")
+            else:
+                self._send(404, b"not found", "text/plain")
+            return
         if not self._guard():
             return
         if path == "/relay/next":
@@ -219,6 +227,7 @@ def main() -> None:
     import packs_api  # noqa: F401  registers API routes
     import game  # noqa: F401  registers API routes
     import mods_api  # noqa: F401  registers API routes
+    import details_api  # noqa: F401  registers API routes
     try:
         migrated = packs.migrate_legacy(config.GAME_DIR)
     except OSError as e:

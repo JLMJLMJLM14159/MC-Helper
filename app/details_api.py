@@ -1,0 +1,60 @@
+"""Page-facing API for the details view (project page, versions, pins)."""
+import details
+import mods
+import mods_api
+from server import api
+
+
+def _ok(fn):
+    def wrapper(query, body):
+        try:
+            return 200, fn(query, body)
+        except (mods.ModError, ValueError) as e:
+            return 400, {"error": str(e)}
+    return wrapper
+
+
+@api("GET", "/api/project")
+@_ok
+def get_project(query, body):
+    return details.project(str(query.get("id", "")))
+
+
+@api("GET", "/api/versions-of")
+@_ok
+def get_versions_of(query, body):
+    return details.versions(str(query.get("id", "")), loader=query.get("loader") or None,
+                            mc=query.get("mc") or None, channel=query.get("channel") or None,
+                            page=int(query.get("page") or 1))
+
+
+@api("GET", "/api/included")
+@_ok
+def get_included(query, body):
+    return {"items": details.included(str(query.get("id", "")))}
+
+
+@api("POST", "/api/install-version")
+def post_install_version(query, body):
+    try:
+        kind = mods_api._kind(body)
+        pack_dir, p = mods_api._pack()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    version_id = str(body.get("version_id", ""))
+    return mods_api._background("Installing that version…", lambda progress: details.install_version(
+        pack_dir, version_id, kind=kind, progress=progress, **p))
+
+
+@api("GET", "/api/pins")
+@_ok
+def get_pins(query, body):
+    pack_dir, _p = mods_api._pack()
+    return {"pins": details.pins(pack_dir)}
+
+
+@api("POST", "/api/pin")
+@_ok
+def post_pin(query, body):
+    pack_dir, _p = mods_api._pack()
+    return {"pins": details.set_pin(pack_dir, str(body.get("project_id", "")), body.get("version_id") or None)}

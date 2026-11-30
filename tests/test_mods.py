@@ -17,7 +17,9 @@ def sha1(b):
 
 
 def version(vid, pid, filename, content, deps=(), loaders=("fabric",), game_versions=("1.21.1",)):
-    return {"id": vid, "project_id": pid, "version_number": vid,
+    return {"id": vid, "project_id": pid, "version_number": vid, "name": f"{pid} {vid}",
+            "version_type": "beta" if "beta" in vid else "release", "date_published": "2026-11-01T00:00:00Z",
+            "downloads": 5, "changelog": f"Changes in {vid}",
             "loaders": list(loaders), "game_versions": list(game_versions),
             "files": [{"url": f"https://cdn.modrinth.com/{filename}", "filename": filename, "size": len(content),
                        "primary": True, "hashes": {"sha1": sha1(content)}}],
@@ -40,6 +42,7 @@ class FakeModrinth:
             game_versions=("1.21.1",)):
         self.types[pid] = kind
         v = version(vid, pid, filename, content, deps, loaders, game_versions)
+        v["name"] = f"{title} {vid}"
         self.versions.setdefault(pid, []).insert(0, v)
         self.files[v["files"][0]["url"]] = content
         self.titles[pid] = title
@@ -88,11 +91,28 @@ class FakeModrinth:
             want_l, want_v = set(json.loads(q["loaders"])), json.loads(q["game_versions"])[0]
             found = [v for v in self.versions.get(pid, []) if want_l & set(v["loaders"]) and want_v in v["game_versions"]]
             return 200, {}, json.dumps(found).encode()
+        if path.startswith("/v2/project/") and path.endswith("/members"):
+            return 200, {}, json.dumps([{"role": "Owner", "user": {"username": "alice"}}]).encode()
         if path.startswith("/v2/project/"):
             pid = path.split("/")[3]
             if pid not in self.titles:
                 return 404, {}, b"{}"
-            return 200, {}, json.dumps({"id": pid, "slug": pid, "title": self.titles[pid]}).encode()
+            vs = self.versions.get(pid, [])
+            return 200, {}, json.dumps({"id": pid, "slug": pid, "title": self.titles[pid], "description": "short",
+                                        "body": "# Hello\n**bold**", "project_type": self.types.get(pid, "mod"),
+                                        "downloads": 10, "followers": 2, "updated": "2026-11-01T00:00:00Z",
+                                        "icon_url": None, "gallery": [], "categories": ["utility"],
+                                        "loaders": sorted({l for v in vs for l in v["loaders"]}),
+                                        "game_versions": sorted({g for v in vs for g in v["game_versions"]}),
+                                        "source_url": "https://github.com/x", "issues_url": None, "wiki_url": None,
+                                        "discord_url": None, "license": {"id": "MIT"}}).encode()
+        if path.startswith("/v2/version/"):
+            vid = path.split("/")[3]
+            for vs in self.versions.values():
+                for v in vs:
+                    if v["id"] == vid:
+                        return 200, {}, json.dumps(v).encode()
+            return 404, {}, b"{}"
         if path == "/v2/search":
             facets = json.loads(q["facets"])
             self.searches.append(dict(q, facets=facets))
