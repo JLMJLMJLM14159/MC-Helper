@@ -74,7 +74,7 @@ async function withPage(apiState, fn) {
     if (u.pathname === '/api/remove') { EXTRA_INSTALLED.length = 0; return json({ ok: true }); }
     if (u.pathname === '/api/shader-support') return json(SHADER);
     if (u.pathname === '/api/login') return json({ auth_url: 'https://login.live.com/oauth20_authorize.srf?x=1' });
-    if (u.pathname === '/api/install' || u.pathname === '/api/install-shader-mod') return json({ started: true });
+    if (['/api/install', '/api/install-shader-mod', '/api/install-modpack'].includes(u.pathname)) return json({ started: true });
     return json({ ok: true });
   });
   await page.addInitScript(() => {
@@ -282,6 +282,16 @@ const tests = {
         await page.getByText("No shader mod is available").waitFor({ timeout: 3000 });
       });
     } finally { SHADER = { installed: true, mod: 'iris' }; }
+  },
+  async 'find a modpack tab browses modpacks and installs one'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('tab', { name: 'Find a modpack' }).click();
+      await page.getByRole('button', { name: 'Install modpack' }).first().click();
+      await page.waitForTimeout(300);
+      assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).kind, 'modpack');
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body, { project_id: 'P1' });
+      assert.ok(await page.locator('#mods').isHidden(), 'no installed list on the modpack tab');
+    });
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

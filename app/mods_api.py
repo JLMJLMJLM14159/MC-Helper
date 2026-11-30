@@ -145,4 +145,15 @@ def post_install_shader_mod(query, body):
         pack_dir, mods._project_id(slug) or slug, kind="mod", progress=progress, **p))
 
 
+@api("POST", "/api/install-modpack")
+def post_install_modpack(query, body):
+    import mrpack
+    project_id = str(body.get("project_id", ""))
+
+    def work(progress):
+        pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress)
+        packs_api.select(pack["folder"])
+    return _background("Getting the modpack…", work)
+
+
 STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot()})

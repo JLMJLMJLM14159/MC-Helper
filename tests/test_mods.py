@@ -58,7 +58,7 @@ class FakeModrinth:
         q = {k: v[0] for k, v in parse_qs(parts.query).items()}
         path = parts.path
         data = json.loads(body) if body else None
-        if parts.netloc == "cdn.modrinth.com":
+        if parts.netloc in ("cdn.modrinth.com", "github.com"):
             return (200, {}, self.files[url]) if url in self.files else (404, {}, b"")
         if path == "/v2/version_files" and method == "POST":
             out = {h: self._by_hash(h) for h in data["hashes"] if self._by_hash(h)}
@@ -77,6 +77,8 @@ class FakeModrinth:
             return 200, {}, json.dumps([{"id": i, "title": self.titles[i], "icon_url": None} for i in ids if i in self.titles]).encode()
         if path.startswith("/v2/project/") and path.endswith("/version"):
             pid = path.split("/")[3]
+            if "loaders" not in q:  # unfiltered (modpacks)
+                return 200, {}, json.dumps(self.versions.get(pid, [])).encode()
             want_l, want_v = set(json.loads(q["loaders"])), json.loads(q["game_versions"])[0]
             found = [v for v in self.versions.get(pid, []) if want_l & set(v["loaders"]) and want_v in v["game_versions"]]
             return 200, {}, json.dumps(found).encode()
@@ -88,8 +90,9 @@ class FakeModrinth:
         if path == "/v2/search":
             facets = json.loads(q["facets"])
             self.searches.append(dict(q, facets=facets))
-            assert [f"versions:{self.expect[1][0]}"] in facets
             kind = next(f[0].split(":", 1)[1] for f in facets if f[0].startswith("project_type:"))
+            if kind != "modpack":
+                assert [f"versions:{self.expect[1][0]}"] in facets
             if kind == "mod":
                 assert [f"categories:{self.expect[0][0]}"] in facets
             hits = [{"project_id": pid, "title": t, "description": "d", "icon_url": None, "downloads": 5, "follows": 1}

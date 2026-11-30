@@ -132,6 +132,7 @@
       <button role="tab" data-kind="resourcepack">Resource packs</button>
       <button role="tab" data-kind="shader">Shaders</button>
       <button role="tab" data-kind="datapack">Data packs</button>
+      <button role="tab" data-kind="modpack">Find a modpack</button>
     </div>
     <div id="shader-banner" class="banner warn" hidden></div>
     <div id="task" hidden>
@@ -146,7 +147,7 @@
         <button id="world-cancel">Cancel</button>
       </div>
     </div>
-    <div class="row" style="justify-content: space-between; margin: 6px 0 10px;">
+    <div id="installed-head" class="row" style="justify-content: space-between; margin: 6px 0 10px;">
       <h2 id="installed-title" style="margin: 0;">Installed</h2>
       <button id="update-all" hidden>Update all</button>
     </div>
@@ -215,7 +216,7 @@ function render() {
   const pack = state.pack;
   $('version').textContent = pack ? `${pack.name} · Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader]}` : 'No modpack yet';
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
-  $('q').placeholder = pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
+  $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
   for (const id of ['pack-dup', 'pack-rename']) $(id).disabled = !pack;
   $('pack-delete').disabled = !pack || !!state.busy;
   $('pack').disabled = !packList.length || !!state.busy;
@@ -386,7 +387,7 @@ $('play').addEventListener('click', async () => {
 });
 
 // ---------- content tabs ----------
-const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs' };
+const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks' };
 let kind = 'mod';
 let page = 1;
 let query = '';
@@ -398,13 +399,16 @@ function selectTab(k) {
   kind = k;
   document.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.kind === k)));
   $('installed-title').textContent = `Installed ${KIND_TITLES[k].toLowerCase()}`;
+  for (const id of ['installed-head', 'mods', 'mods-note']) $(id).hidden = k === 'modpack';
   page = 1;
   refreshContent();
 }
 document.querySelectorAll('[role=tab]').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.kind)));
 
 function refreshContent() {
-  if (!state.pack || !state.extension_connected) return;
+  if (!state.extension_connected) return;
+  if (kind === 'modpack') { $('shader-banner').hidden = true; search(page); return; }
+  if (!state.pack) return;
   loadMods();
   search(page);
   loadShaderBanner();
@@ -494,7 +498,7 @@ function renderPager(current, pages) {
 }
 
 async function search(p = 1) {
-  if (!state.pack) return;
+  if (!state.pack && kind !== 'modpack') return;
   page = p;
   const k = kind;
   $('results-note').textContent = 'Loading…';
@@ -505,11 +509,12 @@ async function search(p = 1) {
     const list = $('results');
     list.replaceChildren();
     for (const r of res.hits) {
-      const btn = el('button', {}, r.installed ? 'Installed' : 'Install');
-      if (r.installed) btn.disabled = true;
+      const btn = el('button', {}, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
+      if (r.installed && k !== 'modpack') btn.disabled = true;
       btn.addEventListener('click', () => {
         btn.disabled = true; btn.textContent = 'Installing…';
-        contentAction('POST', '/api/install', { kind: k, project_id: r.project_id });
+        if (k === 'modpack') contentAction('POST', '/api/install-modpack', { project_id: r.project_id });
+        else contentAction('POST', '/api/install', { kind: k, project_id: r.project_id });
       });
       list.append(el('li', { class: 'mod' }, icon(r.icon_url),
         el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), el('div', { class: 'sub' }, r.description)),
@@ -548,6 +553,7 @@ function renderTask() {
   }
   if (lastTaskActive && !t.active) {
     if (t.error) showError(t.error);
+    if (kind === 'modpack') loadPacks();  // a new pack was created and selected
     refreshContent();
   }
   lastTaskActive = !!t.active;

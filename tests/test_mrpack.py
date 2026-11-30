@@ -1,0 +1,144 @@
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from helpers import relay  # noqa: F401
+from test_mods import FakeModrinth
+import mods
+import mrpack
+import packs
+
+
+def sha1(b):
+    return hashlib.sha1(b).hexdigest()
+
+
+def make_mrpack(files, deps, overrides=None, client_overrides=None):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("modrinth.index.json", json.dumps({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "Test Pack",
+            "files": files, "dependencies": deps}))
+        for path, data in (overrides or {}).items():
+            z.writestr(f"overrides/{path}", data)
+        for path, data in (client_overrides or {}).items():
+            z.writestr(f"client-overrides/{path}", data)
+    return buf.getvalue()
+
+
+def entry(path, content, url=None, client="required"):
+    return {"path": path, "hashes": {"sha1": sha1(content)}, "env": {"client": client, "server": "required"},
+            "downloads": [url or f"https://cdn.modrinth.com/data/{path.split('/')[-1]}"], "fileSize": len(content)}
+
+
+class MrpackTests(unittest.TestCase):
+
+    def setUp(self):
+        self.g = Path(tempfile.mkdtemp())
+        self.mr = FakeModrinth()
+        mods.SUBMIT = self.mr
+        self.calls = []
+
+    def publish(self, data, loaders=("fabric",)):
+        self.mr.add("pk", "Cool Pack", "pk1", "cool.mrpack", data, loaders=loaders, kind="modpack", game_versions=("1.21.1",))
+
+    def serve(self, path, content, host="cdn.modrinth.com"):
+        self.mr.files[f"https://{host}/data/{path.split('/')[-1]}"] = content
+
+    def test_happy_path(self):
+        self.serve("mods/sodium.jar", b"SO")
+        self.serve("resourcepacks/rp.zip", b"RP")
+        self.serve("mods/server-only.jar", b"SV")
+        files = [entry("mods/sodium.jar", b"SO"), entry("resourcepacks/rp.zip", b"RP"),
+                 entry("mods/server-only.jar", b"SV", client="unsupported")]
+        self.publish(make_mrpack(files, {"minecraft": "1.21.1", "fabric-loader": "0.16.9"},
+                                 overrides={"config/sodium.json": "{}"}, client_overrides={"options.txt": "fov:90"}))
+        pack = mrpack.install_modpack(self.g, "pk", progress=lambda *a: self.calls.append(a))
+        self.assertEqual((pack["name"], pack["mc_version"], pack["loader"], pack["loader_version"]),
+                         ("Cool Pack", "1.21.1", "fabric", "0.16.9"))
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual((d / "mods" / "sodium.jar").read_bytes(), b"SO")
+        self.assertEqual((d / "resourcepacks" / "rp.zip").read_bytes(), b"RP")
+        self.assertFalse((d / "mods" / "server-only.jar").exists())
+        self.assertEqual((d / "config" / "sodium.json").read_text(), "{}")
+        self.assertEqual((d / "options.txt").read_text(), "fov:90")
+        self.assertEqual(self.calls[-1][1:], (2, 2))
+
+    def test_neoforge_and_forge_dependencies(self):
+        for dep, loader in [({"neoforge": "21.1.268"}, "neoforge"), ({"forge": "47.3.0"}, "forge")]:
+            self.publish(make_mrpack([], dict({"minecraft": "1.21.1"}, **dep)), loaders=(loader,))
+            pack = mrpack.install_modpack(self.g, "pk")
+            self.assertEqual((pack["loader"], pack["loader_version"]), (loader, list(dep.values())[0]))
+            del self.mr.versions["pk"]
+
+    def test_quilt_rejected_without_making_a_pack(self):
+        self.publish(make_mrpack([], {"minecraft": "1.21.1", "quilt-loader": "0.26"}), loaders=("quilt",))
+        with self.assertRaises(mods.ModError) as cm:
+            mrpack.install_modpack(self.g, "pk")
+        self.assertIn("doesn't support", str(cm.exception))
+        self.assertEqual(packs.list_packs(self.g), [])
+
+    def test_bad_hash_removes_half_made_pack(self):
+        self.serve("mods/a.jar", b"tampered")
+        self.publish(make_mrpack([entry("mods/a.jar", b"A")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        with self.assertRaises(mods.ModError):
+            mrpack.install_modpack(self.g, "pk")
+        self.assertEqual(packs.list_packs(self.g), [])
+        self.assertEqual(list((self.g / "packs").iterdir()), [])
+
+    def test_path_escape_rejected(self):
+        for bad in ["../evil.jar", "/abs.jar", "mods/../../evil.jar", "C:/x.jar", "mods\\..\\..\\x.jar"]:
+            self.publish(make_mrpack([entry(bad, b"E")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+            with self.assertRaises(mods.ModError, msg=bad):
+                mrpack.install_modpack(self.g, "pk")
+            del self.mr.versions["pk"]
+        self.assertFalse((self.g / "evil.jar").exists())
+        self.assertEqual(packs.list_packs(self.g), [])
+
+    def test_override_escape_rejected(self):
+        self.publish(make_mrpack([], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}, overrides={"../../escape.txt": "x"}))
+        with self.assertRaises(mods.ModError):
+            mrpack.install_modpack(self.g, "pk")
+        self.assertFalse((self.g / "escape.txt").exists())
+
+    def test_disallowed_download_host(self):
+        e = entry("mods/a.jar", b"A", url="https://evil.example.com/a.jar")
+        self.publish(make_mrpack([e], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        with self.assertRaises(mods.ModError):
+            mrpack.install_modpack(self.g, "pk")
+
+    def test_github_download_allowed(self):
+        self.serve("mods/g.jar", b"G", host="github.com")
+        e = entry("mods/g.jar", b"G", url="https://github.com/data/g.jar")
+        self.publish(make_mrpack([e], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        pack = mrpack.install_modpack(self.g, "pk")
+        self.assertTrue((packs.pack_dir(self.g, pack["folder"]) / "mods" / "g.jar").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ModpackApiTests(unittest.TestCase):
+    def test_install_route_creates_and_selects(self):
+        import server, mods_api, packs_api, tasks
+        g = Path(tempfile.mkdtemp())
+        packs_api.GAME_DIR, packs_api.CONFIG_PATH = g, g / "config.json"
+        mods_api.RUN = lambda fn: fn()
+        tasks.finish()
+        mr = FakeModrinth()
+        mods.SUBMIT = mr
+        mr.add("pk", "Cool Pack", "pk1", "cool.mrpack", make_mrpack([], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}),
+               loaders=("fabric",), kind="modpack")
+        status, body = server.API[("POST", "/api/install-modpack")]({}, {"project_id": "pk"})
+        self.assertEqual((status, body), (200, {"started": True}))
+        self.assertIsNone(tasks.snapshot()["error"])
+        listed = server.API[("GET", "/api/packs")]({}, {})[1]
+        self.assertEqual([p["name"] for p in listed["packs"]], ["Cool Pack"])
+        self.assertEqual(listed["selected"], listed["packs"][0]["folder"])
+        status, res = server.API[("GET", "/api/browse")]({"kind": "modpack", "q": "cool"}, {})
+        self.assertEqual([h["title"] for h in res["hits"]], ["Cool Pack"])

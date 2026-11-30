@@ -1,0 +1,127 @@
+"""Install a Modrinth modpack (.mrpack) as a new MC Helper modpack.
+
+Format: a zip with modrinth.index.json (files to download, Minecraft + loader versions)
+plus overrides/ and client-overrides/ folders copied into the pack."""
+import hashlib
+import io
+import json
+import os
+import shutil
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Optional
+from urllib.parse import urlsplit
+
+import mods
+import packs
+
+LOADER_DEPS = {"fabric-loader": "fabric", "neoforge": "neoforge", "forge": "forge"}
+OTHER_LOADERS = {"quilt-loader": "Quilt"}
+# Modrinth only allows modpack downloads from these hosts.
+ALLOWED_HOSTS = {"cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"}
+
+
+def _safe_rel(path: str) -> Optional[PurePosixPath]:
+    """A relative path that stays inside the pack folder, or None."""
+    if not path or "\\" in path or ":" in path:
+        return None
+    p = PurePosixPath(path)
+    if p.is_absolute() or any(part in ("..", "") for part in p.parts):
+        return None
+    return p
+
+
+def _target(pack_dir: Path, rel: str) -> Path:
+    p = _safe_rel(rel)
+    if p is None:
+        raise mods.ModError(f"This modpack contains an unsafe file path: {rel!r}")
+    return pack_dir.joinpath(*p.parts)
+
+
+def _get(url: str) -> bytes:
+    if urlsplit(url).hostname not in ALLOWED_HOSTS:
+        raise mods.ModError(f"This modpack downloads from a site MC Helper doesn't allow: {urlsplit(url).hostname}")
+    try:
+        status, _, data = mods._submit("GET", url, {}, None, timeout=600)
+    except mods.relay.RelayError as e:
+        raise mods.ModError(str(e))
+    if status != 200:
+        raise mods.ModError(f"Download failed (HTTP {status}): {url}")
+    return data
+
+
+def _pick_version(project_id: str) -> dict:
+    versions = mods._api("GET", f"/project/{project_id}/version")
+    usable = [v for v in versions if set(v.get("loaders", [])) & set(LOADER_DEPS.values())]
+    if not usable:
+        if versions:
+            names = ", ".join(sorted({OTHER_LOADERS.get(l + "-loader", l) for v in versions for l in v.get("loaders", [])}))
+            raise mods.ModError(f"This modpack uses {names}, which MC Helper doesn't support")
+        raise mods.ModError("This modpack has no versions to install")
+    releases = [v for v in usable if v.get("version_type", "release") == "release"]
+    return (releases or usable)[0]
+
+
+def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
+    version = _pick_version(project_id)
+    file = mods._primary_file(version)
+    data = _get(file["url"])
+    expected = (file.get("hashes") or {}).get("sha1")
+    if expected and hashlib.sha1(data).hexdigest() != expected:
+        raise mods.ModError("The modpack file was corrupted (hash mismatch)")
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        index = json.loads(z.read("modrinth.index.json"))
+    except (zipfile.BadZipFile, KeyError, ValueError):
+        raise mods.ModError("That isn't a valid Modrinth modpack file")
+
+    deps = index.get("dependencies", {})
+    mc = deps.get("minecraft")
+    loader = next((LOADER_DEPS[k] for k in LOADER_DEPS if k in deps), None)
+    if loader is None:
+        other = next((OTHER_LOADERS[k] for k in OTHER_LOADERS if k in deps), None)
+        raise mods.ModError(f"This modpack uses {other or 'a loader'}, which MC Helper doesn't support")
+    loader_version = deps[[k for k, v in LOADER_DEPS.items() if v == loader][0]]
+    if not mc:
+        raise mods.ModError("This modpack doesn't say which Minecraft version it needs")
+
+    files = [f for f in index.get("files", []) if (f.get("env") or {}).get("client") != "unsupported"]
+    for f in files:  # check every path before creating anything
+        if _safe_rel(f.get("path", "")) is None:
+            raise mods.ModError(f"This modpack contains an unsafe file path: {f.get('path')!r}")
+    override_names = [n for n in z.namelist()
+                      if (n.startswith("overrides/") or n.startswith("client-overrides/")) and not n.endswith("/")]
+    for n in override_names:
+        if _safe_rel(n.split("/", 1)[1]) is None:
+            raise mods.ModError(f"This modpack contains an unsafe file path: {n!r}")
+
+    try:
+        title = mods._api("GET", f"/project/{project_id}").get("title") or index.get("name") or "Modpack"
+    except mods.ModError:
+        title = index.get("name") or "Modpack"
+    pack = packs.create_pack(game_dir, title, mc, loader, loader_version)
+    pack_dir = packs.pack_dir(game_dir, pack["folder"])
+    try:
+        for i, f in enumerate(files, start=1):
+            dest = _target(pack_dir, f["path"])
+            urls = f.get("downloads") or []
+            if not urls:
+                raise mods.ModError(f"No download for {f['path']}")
+            content = _get(urls[0])
+            want = (f.get("hashes") or {}).get("sha1")
+            if want and hashlib.sha1(content).hexdigest() != want:
+                raise mods.ModError(f"Download was corrupted (hash mismatch): {f['path']}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+            if progress:
+                progress(f"Downloading {dest.name}", i, len(files))
+        for prefix in ("overrides/", "client-overrides/"):  # client-overrides win
+            for n in override_names:
+                if n.startswith(prefix):
+                    dest = _target(pack_dir, n[len(prefix):])
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(z.read(n))
+    except BaseException:
+        shutil.rmtree(pack_dir, ignore_errors=True)  # brand-new folder, never held user data
+        raise
+    return pack

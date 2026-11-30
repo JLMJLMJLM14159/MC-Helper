@@ -28,6 +28,12 @@ const ALLOWED_HOSTS = [
   'maven.minecraftforge.net',
   'files.minecraftforge.net',
   'repo1.maven.org',
+  // Modrinth modpacks may download from these (Modrinth's own allow-list).
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'raw.githubusercontent.com',
+  'gitlab.com',
 ];
 
 // Headers fetch() won't let us set (or that we shouldn't forward).
