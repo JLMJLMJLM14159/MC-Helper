@@ -142,6 +142,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let state = {};
+let pageError = null;  // errors from actions on this page; kept across polls
+function showError(msg) { pageError = msg; render(); }
 let modsLoadedFor = null;   // pack folder whose mods are on screen
 let showSignin = false;
 let packList = [];
@@ -182,10 +184,13 @@ function render() {
   $('version').textContent = pack ? `${pack.name} · Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader]}` : 'No modpack yet';
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
   $('q').placeholder = pack ? `Search Modrinth (${LOADER_NAMES[pack.loader]}, ${pack.mc_version})…` : 'Create a modpack to add mods';
-  for (const id of ['pack-dup', 'pack-rename', 'pack-delete']) $(id).disabled = !pack;
+  for (const id of ['pack-dup', 'pack-rename']) $(id).disabled = !pack;
+  $('pack-delete').disabled = !pack || !!state.busy;
+  $('pack').disabled = !packList.length || !!state.busy;
   $('no-ext').hidden = !!state.extension_connected;
-  $('error').hidden = !state.error;
-  $('error').textContent = state.error || '';
+  const err = pageError || state.error;
+  $('error').hidden = !err;
+  $('error').textContent = err || '';
 
   const acc = $('account');
   acc.replaceChildren();
@@ -236,7 +241,7 @@ async function loadPacks() {
     }));
     sel.disabled = !packs.length;
     if (!packs.length) openNewPack(true);
-  } catch (e) { state.error = e.message; render(); }
+  } catch (e) { showError(e.message); }
 }
 
 let versionsLoaded = false;
@@ -280,6 +285,7 @@ $('cancel-new').addEventListener('click', () => { $('new-pack').hidden = true; }
 $('create').addEventListener('click', async () => {
   const name = $('new-name').value.trim() || `${$('new-version').value} ${LOADER_NAMES[newLoader] || ''}`.trim();
   if (!newLoader) { $('loader-note').textContent = 'Pick a loader'; return; }
+  pageError = null;
   $('create').disabled = true;
   try {
     await call('POST', '/api/packs', { name, mc_version: $('new-version').value, loader: newLoader });
@@ -287,12 +293,13 @@ $('create').addEventListener('click', async () => {
     $('new-name').value = '';
     await loadPacks();
     poll();
-  } catch (e) { state.error = e.message; render(); }
+  } catch (e) { showError(e.message); }
   $('create').disabled = false;
 });
 
 async function packAction(path, body) {
-  try { await call('POST', path, body); } catch (e) { state.error = e.message; render(); }
+  pageError = null;
+  try { await call('POST', path, body); } catch (e) { showError(e.message); }
   await loadPacks();
   poll();
 }
@@ -323,7 +330,7 @@ $('signin-btn').addEventListener('click', async () => {
     poll();
   } catch (e) {
     if (tab) tab.close();
-    state.error = e.message; render();
+    showError(e.message);
   }
 });
 $('paste-btn').addEventListener('click', async () => {
@@ -334,8 +341,9 @@ $('paste-btn').addEventListener('click', async () => {
 
 // ---------- play ----------
 $('play').addEventListener('click', async () => {
+  pageError = null;
   $('play').disabled = true;
-  try { await call('POST', '/api/play'); } catch (e) { state.error = e.message; render(); }
+  try { await call('POST', '/api/play'); } catch (e) { showError(e.message); }
   poll();
 });
 
@@ -363,13 +371,14 @@ async function loadMods() {
 }
 
 async function modAction(method, path, body, done) {
+  pageError = null;
   $('mods-note').textContent = 'Working…';
   try {
     await call(method, path, body);
     $('mods-note').textContent = done;
   } catch (e) {
     $('mods-note').textContent = '';
-    state.error = e.message; render();
+    showError(e.message);
   }
   await loadMods();
 }
@@ -399,7 +408,7 @@ async function search() {
           $('results-note').textContent = added.length ? `Added ${added.join(', ')}` : 'Already installed';
         } catch (e) {
           btn.disabled = false; btn.textContent = 'Install';
-          state.error = e.message; render();
+          showError(e.message);
         }
         loadMods();
       });

@@ -57,6 +57,7 @@ async function withPage(apiState, fn) {
     if (u.pathname === '/api/loaders') return json({ loaders: u.searchParams.get('mc') === '1.12.2'
       ? { fabric: null, neoforge: null, forge: '14.23.5.2859' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1' } });
     if (u.pathname === '/api/packs' && req.method() === 'POST') return json({ pack: { folder: 'new', name: 'New' } });
+    if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
     if (u.pathname === '/api/mods') return json(MODS);
     if (u.pathname === '/api/search') return json({ results: [{ project_id: 'P1', title: 'Iris Shaders', description: 'shaders', icon_url: null, installed: false }] });
     if (u.pathname === '/api/login') return json({ auth_url: 'https://login.live.com/oauth20_authorize.srf?x=1' });
@@ -149,6 +150,21 @@ const tests = {
       await page.getByRole('button', { name: 'Create' }).click();
       await page.waitForTimeout(300);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs').body, { name: 'Old school', mc_version: '1.12.2', loader: 'forge' });
+    });
+  },
+  async 'pack action error stays visible after polling'() {
+    await withPage(state(), async (page) => {
+      await page.waitForFunction(() => document.querySelectorAll('#pack option').length === 2, null, { timeout: 3000 });
+      await page.getByRole('button', { name: 'Delete' }).click();
+      await page.waitForTimeout(2500);  // several polls
+      await page.getByText('Close Minecraft before deleting').waitFor({ timeout: 500 });
+    });
+  },
+  async 'delete and pack switch disabled while playing'() {
+    await withPage(state({ busy: true, status: 'Minecraft is running (Survival+)' }), async (page) => {
+      await page.waitForTimeout(800);
+      assert.ok(await page.getByRole('button', { name: 'Delete' }).isDisabled());
+      assert.ok(await page.locator('#pack').isDisabled());
     });
   },
   async 'delete asks to confirm then posts'() {

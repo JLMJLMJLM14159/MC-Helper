@@ -103,3 +103,55 @@ class PackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinalReviewPackTests(unittest.TestCase):
+
+    def setUp(self):
+        self.g = Path(tempfile.mkdtemp())
+
+    def legacy(self):
+        for d in ("mods", "saves/W", "screenshots", "xaero", "versions/1.21.1", "libraries", "assets", "jvm"):
+            (self.g / d).mkdir(parents=True)
+        (self.g / "mods" / "a.jar").write_bytes(b"A")
+        (self.g / "servers.dat").write_bytes(b"S")
+        (self.g / "portablemc_auth.json").write_text("{}")
+
+    def test_migration_moves_all_work_dir_items_only(self):
+        self.legacy()
+        packs.migrate_legacy(self.g)
+        d = self.g / "packs" / "1.21.1-fabric"
+        for item in ("mods", "saves", "screenshots", "xaero", "servers.dat"):
+            self.assertTrue((d / item).exists(), item)
+        for item in ("versions", "libraries", "assets", "jvm", "portablemc_auth.json"):
+            self.assertTrue((self.g / item).exists(), item)
+            self.assertFalse((d / item).exists(), item)
+
+    def test_failed_migration_still_lists_pack_and_resumes(self):
+        import os
+        from unittest import mock
+        self.legacy()
+        real = os.rename
+
+        def flaky(src, dst):
+            if Path(src).name == "saves":
+                raise PermissionError("locked")
+            return real(src, dst)
+
+        with mock.patch.object(packs.os, "rename", flaky):
+            with self.assertRaises(OSError):
+                packs.migrate_legacy(self.g)
+        self.assertEqual([p["folder"] for p in packs.list_packs(self.g)], ["1.21.1-fabric"])
+        self.assertTrue((self.g / "saves").exists())
+        self.assertEqual(packs.migrate_legacy(self.g), "1.21.1-fabric")
+        self.assertTrue((self.g / "packs" / "1.21.1-fabric" / "saves" / "W").is_dir())
+        self.assertFalse((self.g / "saves").exists())
+
+    def test_delete_when_folder_locked_leaves_pack_intact(self):
+        from unittest import mock
+        p = packs.create_pack(self.g, "P", "1.21.1", "fabric", "x")
+        with mock.patch.object(packs.os, "rename", side_effect=PermissionError("in use")):
+            with self.assertRaises(packs.PackError) as cm:
+                packs.delete_pack(self.g, p["folder"])
+        self.assertIn("in use", str(cm.exception))
+        self.assertIsNotNone(packs.get_pack(self.g, p["folder"]))

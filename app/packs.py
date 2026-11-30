@@ -15,7 +15,10 @@ from typing import List, Optional
 LOADERS = ("fabric", "neoforge", "forge")
 WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 LEGACY_FOLDER = "1.21.1-fabric"
-LEGACY_ITEMS = ("mods", "saves", "config", "resourcepacks", "shaderpacks", "options.txt")
+# Everything in game/ that belongs to PortableMC's shared main dir; anything else in
+# game/ is per-game data (mods, saves, servers.dat, screenshots, map mods' data...).
+MAIN_DIR_ITEMS = {"versions", "libraries", "assets", "jvm", "bin", "packs", "deleted-packs",
+                  "portablemc_auth.json"}
 
 
 class PackError(ValueError):
@@ -132,30 +135,53 @@ def delete_pack(game_dir: Path, folder: str) -> Path:
     while dest.exists():
         dest = trash / f"{folder}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{n}"
         n += 1
-    shutil.move(str(src), str(dest))
+    # A plain rename is all-or-nothing (same drive). shutil.move would fall back to
+    # copy-then-delete when a file is locked and could leave a half-deleted pack.
+    try:
+        os.rename(src, dest)
+    except OSError as e:
+        raise PackError(f"Couldn't move the modpack: a file in it is in use ({e.strerror or e}). "
+                        "Close Minecraft and any windows showing that folder, then try again.")
     return dest
 
 
 def migrate_legacy(game_dir: Path) -> Optional[str]:
-    """Move the old single-profile files (game/mods, saves, ...) into a first pack."""
-    if _packs_root(game_dir).exists():
+    """Move the old single-profile game data (game/mods, saves, servers.dat, ...) into a
+    first pack. pack.json is written first and each item is moved on its own, so a failure
+    partway leaves a listed pack and is finished on the next start. Never overwrites."""
+    if not game_dir.is_dir():
         return None
-    items = [game_dir / i for i in LEGACY_ITEMS if (game_dir / i).exists()]
+    root = _packs_root(game_dir)
+    d = root / LEGACY_FOLDER
+    if root.exists() and not d.exists():
+        return None  # packs already in use; nothing legacy to adopt
+    items = [p for p in game_dir.iterdir() if p.name not in MAIN_DIR_ITEMS and not p.name.startswith(".")]
     if not items:
         return None
-    loader_version = None
-    versions = game_dir / "versions"
-    if versions.is_dir():
-        for v in sorted(versions.iterdir(), reverse=True):
-            if v.name.startswith("fabric-1.21.1-"):
-                loader_version = v.name[len("fabric-1.21.1-"):]
-                break
-    d = _packs_root(game_dir) / LEGACY_FOLDER
-    d.mkdir(parents=True)
+    if not (d / "pack.json").is_file():
+        loader_version = None
+        versions = game_dir / "versions"
+        if versions.is_dir():
+            for v in sorted(versions.iterdir(), reverse=True):
+                if v.name.startswith("fabric-1.21.1-"):
+                    loader_version = v.name[len("fabric-1.21.1-"):]
+                    break
+        d.mkdir(parents=True, exist_ok=True)
+        _write(d, {"name": "1.21.1 Fabric", "mc_version": "1.21.1", "loader": "fabric",
+                   "loader_version": loader_version,
+                   "created": datetime.now().isoformat(timespec="seconds")})
+    moved, errors = 0, []
     for item in items:
-        shutil.move(str(item), str(d / item.name))
+        dest = d / item.name
+        if dest.exists():
+            continue
+        try:
+            os.rename(item, dest)
+            moved += 1
+        except OSError as e:
+            errors.append(f"{item.name} ({e.strerror or e})")
     (d / "mods").mkdir(exist_ok=True)
-    _write(d, {"name": "1.21.1 Fabric", "mc_version": "1.21.1", "loader": "fabric",
-               "loader_version": loader_version,
-               "created": datetime.now().isoformat(timespec="seconds")})
-    return LEGACY_FOLDER
+    if errors:
+        raise OSError("Couldn't move into the '1.21.1 Fabric' modpack: " + ", ".join(errors)
+                      + ". Close programs using them and restart MC Helper.")
+    return LEGACY_FOLDER if moved else None

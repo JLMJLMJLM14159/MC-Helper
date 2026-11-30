@@ -181,7 +181,11 @@ def main() -> None:
     import packs_api  # noqa: F401  registers API routes
     import game  # noqa: F401  registers API routes
     import mods_api  # noqa: F401  registers API routes
-    migrated = packs.migrate_legacy(config.GAME_DIR)
+    try:
+        migrated = packs.migrate_legacy(config.GAME_DIR)
+    except OSError as e:
+        print(e)
+        migrated = packs.LEGACY_FOLDER
     if migrated:
         packs_api.select(migrated)
         print(f"Moved your existing mods and worlds into the modpack '{migrated}'.")
