@@ -3,15 +3,13 @@ import json
 from pathlib import Path
 from typing import Optional
 
-MC_VERSION = "1.21.1"
 PORT = 7878
 APP_DIR = Path(__file__).resolve().parent
 ROOT = APP_DIR.parent
 GAME_DIR = ROOT / "game"
-MODS_DIR = GAME_DIR / "mods"
 CONFIG_FILE = ROOT / "config.json"
 
-DEFAULTS = {"memory": "4G", "email": None}
+DEFAULTS = {"memory": "4G", "email": None, "pack": None}
 
 
 def load_config(path: Optional[Path] = None) -> dict:

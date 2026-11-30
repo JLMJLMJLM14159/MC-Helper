@@ -116,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, job)
             return
         if path == "/api/state":
-            state = {"extension_connected": self.relay_obj.connected(), "mc_version": config.MC_VERSION}
+            state = {"extension_connected": self.relay_obj.connected()}
             for provider in STATE_PROVIDERS:
                 state.update(provider())
             self._json(200, state)
@@ -177,8 +177,14 @@ def make_server(port: int = config.PORT, relay_obj: Optional[relay.Relay] = None
 
 
 def main() -> None:
+    import packs
+    import packs_api  # noqa: F401  registers API routes
     import game  # noqa: F401  registers API routes
     import mods_api  # noqa: F401  registers API routes
+    migrated = packs.migrate_legacy(config.GAME_DIR)
+    if migrated:
+        packs_api.select(migrated)
+        print(f"Moved your existing mods and worlds into the modpack '{migrated}'.")
     try:
         srv = make_server()
     except OSError:

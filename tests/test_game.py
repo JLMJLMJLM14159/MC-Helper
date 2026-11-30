@@ -23,6 +23,9 @@ class GameTestBase(unittest.TestCase):
         game.GAME_DIR = self.tmp / "game"
         game.CONFIG_PATH = self.tmp / "config.json"
         game.RUN = lambda fn: fn()  # run "background" work synchronously
+        import packs_api
+        packs_api.GAME_DIR = game.GAME_DIR
+        packs_api.CONFIG_PATH = game.CONFIG_PATH
         game.reset_state()
         game.LOGIN.pending = None
 
@@ -101,7 +104,9 @@ class PlayTests(GameTestBase):
         db = AuthDatabase(game.GAME_DIR / "portablemc_auth.json")
         db.put("me@example.com", sess)
         db.save()
-        config.save_config({"memory": "4G", "email": "me@example.com"}, game.CONFIG_PATH)
+        import packs
+        p = packs.create_pack(game.GAME_DIR, "My Pack", "1.21.1", "fabric", "0.16.9")
+        config.save_config({"memory": "4G", "email": "me@example.com", "pack": p["folder"]}, game.CONFIG_PATH)
 
     def test_play_without_extension(self):
         game.RELAY_CONNECTED = lambda: False
@@ -112,6 +117,15 @@ class PlayTests(GameTestBase):
         game.RELAY_CONNECTED = lambda: True
         game.play()
         self.assertIn("Sign in", game.STATE["error"])
+
+    def test_play_without_pack(self):
+        game.RELAY_CONNECTED = lambda: True
+        PlayTests._store_session(self, {})
+        cfg = config.load_config(game.CONFIG_PATH)
+        import shutil
+        shutil.rmtree(game.GAME_DIR / "packs")
+        game.play()
+        self.assertEqual(game.STATE["error"], "Create a modpack first")
 
     def test_play_expired_session_refresh_fails(self):
         game.RELAY_CONNECTED = lambda: True
@@ -148,7 +162,7 @@ class PlayTests(GameTestBase):
 
         orig_v = MicrosoftAuthSession.validate
         MicrosoftAuthSession.validate = lambda self: True
-        game.make_version = lambda: FakeVersion()
+        game.make_version = lambda pack, work_dir: ran.update(pack=pack["name"], work=work_dir) or FakeVersion()
         try:
             game.play()
         finally:
@@ -156,6 +170,9 @@ class PlayTests(GameTestBase):
         self.assertIsNone(game.STATE["error"])
         self.assertEqual(ran["session"], "Steve")
         self.assertEqual(ran["args"][0], "-Xmx4G")
+        self.assertEqual(ran["pack"], "My Pack")
+        self.assertEqual(ran["work"].parent, game.GAME_DIR / "packs")
+        self.assertIn("My Pack", game.STATE["status"])
         self.assertFalse(game.STATE["busy"])
 
 
@@ -219,7 +236,7 @@ class FinalReviewGameTests(GameTestBase):
 
         orig_v = MicrosoftAuthSession.validate
         MicrosoftAuthSession.validate = lambda self: True
-        game.make_version = lambda: V()
+        game.make_version = lambda pack, work_dir: V()
         try:
             game.play()
         finally:

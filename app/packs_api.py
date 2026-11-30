@@ -1,0 +1,136 @@
+"""Page-facing API for modpacks, and the 'selected pack' shared by mods and Play."""
+import threading
+from pathlib import Path
+from typing import Optional, Tuple
+
+import config
+import loaders
+import packs
+from server import api, STATE_PROVIDERS
+
+GAME_DIR: Path = config.GAME_DIR
+CONFIG_PATH: Path = config.CONFIG_FILE
+
+NO_PACK = "Create a modpack first"
+_lock = threading.Lock()
+
+
+def select(folder: Optional[str], game_dir: Optional[Path] = None, config_path: Optional[Path] = None) -> None:
+    cfg_path = config_path or CONFIG_PATH
+    cfg = config.load_config(cfg_path)
+    cfg["pack"] = folder
+    config.save_config(cfg, cfg_path)
+
+
+def selected(game_dir: Optional[Path] = None, config_path: Optional[Path] = None) -> Optional[Tuple[str, dict, Path]]:
+    """(folder, pack, work_dir) of the selected pack; falls back to the first pack."""
+    game_dir = game_dir or GAME_DIR
+    cfg_path = config_path or CONFIG_PATH
+    folder = config.load_config(cfg_path).get("pack")
+    pack = packs.get_pack(game_dir, folder) if folder else None
+    if pack is None:
+        all_packs = packs.list_packs(game_dir)
+        if not all_packs:
+            if folder:
+                select(None, game_dir, cfg_path)
+            return None
+        pack = all_packs[0]
+        select(pack["folder"], game_dir, cfg_path)
+    return pack["folder"], pack, packs.pack_dir(game_dir, pack["folder"])
+
+
+def _public(pack: dict) -> dict:
+    return {k: pack.get(k) for k in ("folder", "name", "mc_version", "loader", "loader_version")}
+
+
+def _user_errors(fn):
+    def wrapper(query, body):
+        with _lock:
+            try:
+                return 200, fn(query, body)
+            except ValueError as e:  # includes packs.PackError
+                return 400, {"error": str(e)}
+            except OSError as e:
+                return 400, {"error": f"Couldn't change the modpack folder: {e.strerror or e}"}
+    return wrapper
+
+
+@api("GET", "/api/packs")
+@_user_errors
+def get_packs(query, body):
+    sel = selected()
+    return {"packs": [_public(p) for p in packs.list_packs(GAME_DIR)], "selected": sel[0] if sel else None}
+
+
+@api("GET", "/api/versions")
+def get_versions(query, body):
+    return 200, {"versions": loaders.list_releases()}
+
+
+@api("GET", "/api/loaders")
+def get_loaders(query, body):
+    return 200, {"loaders": loaders.available_loaders(str(query.get("mc", "")))}
+
+
+@api("POST", "/api/packs")
+@_user_errors
+def post_create(query, body):
+    mc = str(body.get("mc_version", "")).strip()
+    loader = str(body.get("loader", ""))
+    if loader not in loaders.LOADERS:
+        raise ValueError(f"Unknown loader: {loader}")
+    lv = loaders.resolve_loader_version(loader, mc)
+    if not lv:
+        raise ValueError(f"{loaders.LOADER_NAMES[loader]} isn't available for Minecraft {mc}")
+    pack = packs.create_pack(GAME_DIR, str(body.get("name", "")), mc, loader, lv)
+    select(pack["folder"])
+    return {"pack": _public(pack)}
+
+
+@api("POST", "/api/packs/select")
+@_user_errors
+def post_select(query, body):
+    pack = packs.get_pack(GAME_DIR, str(body.get("folder", "")))
+    if pack is None:
+        raise ValueError("That modpack doesn't exist")
+    select(pack["folder"])
+    return {"pack": _public(pack)}
+
+
+@api("POST", "/api/packs/rename")
+@_user_errors
+def post_rename(query, body):
+    return {"pack": _public(packs.rename_pack(GAME_DIR, str(body.get("folder", "")), str(body.get("name", ""))))}
+
+
+@api("POST", "/api/packs/duplicate")
+@_user_errors
+def post_duplicate(query, body):
+    pack = packs.duplicate_pack(GAME_DIR, str(body.get("folder", "")), str(body.get("name", "")))
+    select(pack["folder"])
+    return {"pack": _public(pack)}
+
+
+@api("POST", "/api/packs/delete")
+@_user_errors
+def post_delete(query, body):
+    import game
+    if game.STATE.get("busy"):
+        raise ValueError("Close Minecraft before deleting a modpack")
+    folder = str(body.get("folder", ""))
+    dest = packs.delete_pack(GAME_DIR, folder)
+    if config.load_config(CONFIG_PATH).get("pack") == folder:
+        select(None)
+    selected()  # pick another pack if there is one
+    return {"moved_to": str(dest)}
+
+
+def _state() -> dict:
+    try:
+        sel = selected()
+    except Exception:
+        sel = None
+    return {"pack": _public(sel[1]) if sel else None}
+
+
+STATE_PROVIDERS.append(_state)

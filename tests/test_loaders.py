@@ -124,7 +124,8 @@ class LiveLoaderTests(unittest.TestCase):
 
     def test_neoforge_1_21_1(self):
         env = self.install("1.21.1", "neoforge")
-        self.assertIn("neoforged", env.main_class)
+        self.assertIn(env.main_class, ("cpw.mods.bootstraplauncher.BootstrapLauncher", "net.neoforged.fml.startup.Client"))
+        self.assertTrue(any("21.1." in a for a in env.jvm_args + env.game_args), "must be NeoForge 21.1.x, not 21.10.x")
 
     def test_fabric_26_3(self):
         env = self.install("26.3", "fabric")

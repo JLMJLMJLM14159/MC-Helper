@@ -6,13 +6,14 @@ from typing import Optional
 from urllib.parse import parse_qs, urlencode
 
 import config
+import loaders
+import packs_api
 import relay
 from server import api, AUTH_CALLBACK, STATE_PROVIDERS
 
 from portablemc.auth import AuthDatabase, AuthError, DoesNotOwnMinecraftError, MicrosoftAuthSession
-from portablemc.fabric import FabricVersion
 from portablemc.http import HttpError
-from portablemc.standard import (Context, DownloadCompleteEvent, DownloadError, DownloadProgressEvent,
+from portablemc.standard import (DownloadCompleteEvent, DownloadError, DownloadProgressEvent,
                                  DownloadStartEvent, VersionLoadingEvent, Watcher)
 
 # PortableMC's own Microsoft app (from portablemc/cli/__init__.py) — sign-in is done by
@@ -161,8 +162,8 @@ class _Progress(Watcher):
             _set(progress=None)
 
 
-def make_version():
-    return FabricVersion.with_fabric(config.MC_VERSION, context=Context(GAME_DIR, GAME_DIR))
+def make_version(pack: dict, work_dir: Path):
+    return loaders.make_version(pack, GAME_DIR, work_dir)
 
 
 def play() -> None:
@@ -184,6 +185,11 @@ def _play() -> None:
         if sess is None:
             _set(error="Sign in first", status="")
             return
+        sel = packs_api.selected(GAME_DIR, CONFIG_PATH)
+        if sel is None:
+            _set(error=packs_api.NO_PACK, status="")
+            return
+        _folder, pack, work_dir = sel
         _set(status="Checking sign-in…")
         if not sess.validate():
             try:
@@ -198,14 +204,14 @@ def _play() -> None:
             except AuthError:
                 _set(error="Sign-in expired — click Sign in again", status="")
                 return
-        version = make_version()
+        version = make_version(pack, work_dir)
         version.auth_session = sess
         env = version.install(watcher=_Progress())
         memory = config.load_config(CONFIG_PATH).get("memory") or "4G"
         env.jvm_args.insert(0, f"-Xmx{memory}")
-        _set(status="Minecraft is running", progress=None)
+        _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         env.run()
-        _set(status="Minecraft closed")
+        _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:
         if not RELAY_CONNECTED():
             msg = relay.NOT_CONNECTED_MSG

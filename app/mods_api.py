@@ -1,12 +1,20 @@
 """Page-facing API routes for mods."""
 import threading
 
-import config
 import mods
+import packs_api
 from server import api
 
-MODS_DIR = config.MODS_DIR
 _lock = threading.Lock()  # one mod operation at a time
+
+
+def _pack():
+    """(mods_dir, {"mc_version", "loader"}) for the selected pack."""
+    sel = packs_api.selected()
+    if sel is None:
+        raise ValueError(packs_api.NO_PACK)
+    _folder, pack, work_dir = sel
+    return work_dir / "mods", {"mc_version": pack["mc_version"], "loader": pack["loader"]}
 
 
 def _guarded(fn):
@@ -16,13 +24,16 @@ def _guarded(fn):
                 return 200, fn(query, body)
             except (mods.ModError, ValueError) as e:
                 return 400, {"error": str(e)}
+            except PermissionError:
+                return 400, {"error": "A mod file is in use — close Minecraft first"}
     return wrapper
 
 
 @api("GET", "/api/mods")
 @_guarded
 def get_mods(query, body):
-    return {"mods": mods.list_mods(MODS_DIR)}
+    mods_dir, p = _pack()
+    return {"mods": mods.list_mods(mods_dir, **p)}
 
 
 @api("GET", "/api/search")
@@ -31,8 +42,9 @@ def get_search(query, body):
     q = (query.get("q") or "").strip()
     if not q:
         return {"results": []}
-    results = mods.search(q)
-    installed = mods._installed_project_ids(MODS_DIR)
+    mods_dir, p = _pack()
+    results = mods.search(q, **p)
+    installed = mods._installed_project_ids(mods_dir)
     for r in results:
         r["installed"] = r["project_id"] in installed
     return {"results": results}
@@ -41,17 +53,20 @@ def get_search(query, body):
 @api("POST", "/api/install")
 @_guarded
 def post_install(query, body):
-    return {"added": mods.install(MODS_DIR, str(body.get("project_id", "")))}
+    mods_dir, p = _pack()
+    return {"added": mods.install(mods_dir, str(body.get("project_id", "")), **p)}
 
 
 @api("POST", "/api/remove")
 @_guarded
 def post_remove(query, body):
-    mods.remove(MODS_DIR, str(body.get("file", "")))
+    mods_dir, _p = _pack()
+    mods.remove(mods_dir, str(body.get("file", "")))
     return {"ok": True}
 
 
 @api("POST", "/api/update-all")
 @_guarded
 def post_update_all(query, body):
-    return {"updated": mods.update_all(MODS_DIR)}
+    mods_dir, p = _pack()
+    return {"updated": mods.update_all(mods_dir, **p)}

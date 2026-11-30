@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import List, Optional, Set
 from urllib.parse import urlencode
 
-import config
 import relay
 
 API = "https://api.modrinth.com/v2"
-LOADERS = ["fabric"]
+LOADER_NAMES = {"fabric": "Fabric", "neoforge": "NeoForge", "forge": "Forge"}
 
 # Replaced in tests. Signature: (method, url, headers, body, timeout=...) -> (status, headers, bytes)
 SUBMIT = None
@@ -100,7 +99,7 @@ def _installed_project_ids(mods_dir: Path) -> Set[str]:
     return {v["project_id"] for v in found.values()}
 
 
-def list_mods(mods_dir: Path) -> List[dict]:
+def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
     jars = _jars(mods_dir)
     if not jars:
         return []
@@ -109,7 +108,7 @@ def list_mods(mods_dir: Path) -> List[dict]:
     current = _lookup(hashes)
     latest = _api("POST", "/version_files/update", body={
         "hashes": hashes, "algorithm": "sha1",
-        "loaders": LOADERS, "game_versions": [config.MC_VERSION]})
+        "loaders": [loader], "game_versions": [mc_version]})
     pids = sorted({v["project_id"] for v in current.values()})
     projects = {p["id"]: p for p in _api("GET", "/projects", {"ids": json.dumps(pids)})} if pids else {}
 
@@ -133,16 +132,16 @@ def list_mods(mods_dir: Path) -> List[dict]:
     return out
 
 
-def search(query: str) -> List[dict]:
-    facets = [["categories:fabric"], [f"versions:{config.MC_VERSION}"], ["project_type:mod"]]
+def search(query: str, *, mc_version: str, loader: str) -> List[dict]:
+    facets = [[f"categories:{loader}"], [f"versions:{mc_version}"], ["project_type:mod"]]
     res = _api("GET", "/search", {"query": query, "facets": json.dumps(facets), "limit": 20})
     return [{"project_id": h["project_id"], "title": h["title"], "description": h.get("description", ""),
              "icon_url": h.get("icon_url"), "installed": False} for h in res.get("hits", [])]
 
 
-def install(mods_dir: Path, project_id: str, _seen: Optional[Set[str]] = None,
-            _installed: Optional[Set[str]] = None) -> List[str]:
-    """Install the newest 1.21.1/Fabric version of a project plus its required dependencies."""
+def install(mods_dir: Path, project_id: str, *, mc_version: str, loader: str,
+            _seen: Optional[Set[str]] = None, _installed: Optional[Set[str]] = None) -> List[str]:
+    """Install the newest version of a project for this pack, plus its required dependencies."""
     if _installed is None:
         _installed = _installed_project_ids(mods_dir)
     seen = _seen if _seen is not None else set()
@@ -150,15 +149,16 @@ def install(mods_dir: Path, project_id: str, _seen: Optional[Set[str]] = None,
         return []
     seen.add(project_id)
     versions = _api("GET", f"/project/{project_id}/version",
-                    {"loaders": json.dumps(LOADERS), "game_versions": json.dumps([config.MC_VERSION])})
+                    {"loaders": json.dumps([loader]), "game_versions": json.dumps([mc_version])})
     if not versions:
-        raise ModError(f"No version of this mod for Minecraft {config.MC_VERSION} with Fabric")
+        raise ModError(f"No version of this mod for Minecraft {mc_version} with {LOADER_NAMES.get(loader, loader)}")
     version = versions[0]
     added = [_download(_primary_file(version), mods_dir)]
     _installed.add(project_id)
     for dep in version.get("dependencies") or []:
         if dep.get("dependency_type") == "required" and dep.get("project_id"):
-            added += install(mods_dir, dep["project_id"], seen, _installed)
+            added += install(mods_dir, dep["project_id"], mc_version=mc_version, loader=loader,
+                             _seen=seen, _installed=_installed)
     return added
 
 
@@ -168,9 +168,9 @@ def remove(mods_dir: Path, file: str) -> None:
     (mods_dir / file).unlink()
 
 
-def update_all(mods_dir: Path) -> int:
+def update_all(mods_dir: Path, *, mc_version: str, loader: str) -> int:
     count = 0
-    for m in list_mods(mods_dir):
+    for m in list_mods(mods_dir, mc_version=mc_version, loader=loader):
         up = m["update"]
         if not up:
             continue
