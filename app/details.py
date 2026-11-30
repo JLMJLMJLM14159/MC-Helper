@@ -107,3 +107,22 @@ def set_pin(pack_dir: Path, project_id: str, version_id: Optional[str]) -> Dict[
     data["pins"] = p
     packs._write(pack_dir, data)
     return p
+
+
+def dependencies(project_id: str, *, loader: Optional[str] = None, mc: Optional[str] = None) -> List[dict]:
+    """What the newest matching version needs (required first)."""
+    vs = mods._api("GET", f"/project/{project_id}/version")
+    if loader:
+        vs = [v for v in vs if loader in v.get("loaders", [])] or vs
+    if mc:
+        vs = [v for v in vs if mc in v.get("game_versions", [])] or vs
+    if not vs:
+        return []
+    deps = [d for d in vs[0].get("dependencies", []) if d.get("project_id") and d.get("dependency_type") != "embedded"]
+    if not deps:
+        return []
+    order = {"required": 0, "optional": 1, "incompatible": 2}
+    projects = {p["id"]: p for p in mods._api("GET", "/projects", {"ids": json.dumps(sorted({d["project_id"] for d in deps}))})}
+    out = [{"id": d["project_id"], "title": projects.get(d["project_id"], {}).get("title", d["project_id"]),
+            "icon_url": projects.get(d["project_id"], {}).get("icon_url"), "type": d["dependency_type"]} for d in deps]
+    return sorted(out, key=lambda d: order.get(d["type"], 9))

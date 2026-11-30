@@ -38,6 +38,16 @@ const EXTRA_INSTALLED = [];
 let SHADER = { installed: true, mod: 'iris' };
 let WORLDGEN = false;
 let SLOW_INSTALLED = 0;
+let WARNINGS = [];
+let QUERIES = [];
+const PROJECT = { id: 'P1', title: 'Iris Shaders', description: 'shaders', body: '# Big heading\n\nSome **bold** text. <script>window.__xss = 1</script>',
+  project_type: 'mod', downloads: 41234567, followers: 9000, updated: '2026-11-20T00:00:00Z', icon_url: null, gallery: [],
+  categories: ['decoration'], loaders: ['fabric', 'neoforge'], game_versions: ['1.20.1', '1.21.1'], source_url: 'https://github.com/x',
+  issues_url: null, wiki_url: null, discord_url: null, license: { id: 'LGPL-3.0' }, members: [{ username: 'coderbot', role: 'Owner' }] };
+const VERSIONS = { items: [
+  { id: 'v2', name: 'Iris 1.8.1', version_number: '1.8.1', version_type: 'release', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-20T00:00:00Z', downloads: 1000, changelog: 'Fixed **stuff**', filename: 'iris-1.8.1.jar', dependencies: [] },
+  { id: 'v1', name: 'Iris 1.8.0 beta', version_number: '1.8.0-beta', version_type: 'beta', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-01T00:00:00Z', downloads: 500, changelog: 'Beta', filename: 'iris-1.8.0.jar', dependencies: [] }],
+  total: 2, page: 1, pages: 1 };
 const LOG_LINES = [
   { seq: 1, time: 1764500000, source: 'helper', level: 'info', text: 'Started: Installing Sodium' },
   { seq: 2, time: 1764500001, source: 'game', level: 'info', text: '[Render thread/INFO]: Setting user: Steve' },
@@ -52,6 +62,7 @@ function packsBody() {
 
 async function withPage(apiState, fn, viewport) {
   BROWSES = [];
+  QUERIES = [];
   const browser = await chromium.launch();
   const page = await browser.newPage(viewport ? { viewport } : {});
   const posts = [];
@@ -70,6 +81,22 @@ async function withPage(apiState, fn, viewport) {
       ? { fabric: null, neoforge: null, forge: '14.23.5.2859', vanilla: '1.12.2' } : { fabric: '0.16.9', neoforge: '21.1.268', forge: '52.0.1', vanilla: '1.21.1' } });
     if (u.pathname === '/api/packs' && req.method() === 'POST') return json({ pack: { folder: 'new', name: 'New' } });
     if (u.pathname === '/api/packs/delete') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Close Minecraft before deleting a modpack' }) });
+    QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
+    if (u.pathname === '/api/project') return json(PROJECT);
+    if (u.pathname === '/api/versions-of') return json(VERSIONS);
+    if (u.pathname === '/api/dependencies') return json({ items: [{ id: 'sodium', title: 'Sodium', type: 'required', icon_url: null }] });
+    if (u.pathname === '/api/included') return json({ items: [] });
+    if (u.pathname === '/api/pins') return json({ pins: {} });
+    if (u.pathname === '/api/warnings') return json({ warnings: WARNINGS });
+    if (u.pathname === '/api/crash') return json({ crash: null, text: '---- Minecraft Crash Report ----\nDescription: boom' });
+    if (u.pathname === '/api/pack-info' && req.method() === 'GET') return json({ settings: { memory: null, jvm_args: '', width: null, height: null }, notes: '', stats: { play_seconds: 11520, last_played: '2026-11-29T20:00:00' }, has_icon: false });
+    if (u.pathname === '/api/pack-icon' && req.method() === 'GET') return json({ png_b64: null });
+    if (u.pathname === '/api/worlds') return json({ worlds: [{ folder: 'New World', name: 'My Survival', size: 52428800, last_played: '2026-11-29T20:00:00' }], backups: [{ file: 'New World-20261128-100000.zip', world: 'New World', size: 1048576, created: '2026-11-28T10:00:00' }] });
+    if (u.pathname === '/api/screenshots') return json({ shots: [{ file: '2026-11-29_20.00.00.png', size: 100, taken: '2026-11-29T20:00:00' }] });
+    if (u.pathname === '/api/screenshot') return json({ png_b64: 'iVBORw0KGgo=' });
+    if (u.pathname === '/api/servers' && req.method() === 'GET') return json({ servers: [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net' }] });
+    if (u.pathname === '/api/skin' && req.method() === 'GET') return json({ name: 'Steve', skin_url: null, variant: 'classic', capes: [] });
+    if (u.pathname === '/api/export-modpack') return json({ path: '/x/exports/survival.mrpack', file: 'survival.mrpack' });
     if (u.pathname === '/api/log') {
       return json({ lines: u.searchParams.get('after') === '0' ? LOG_LINES : [] });
     }
@@ -439,6 +466,111 @@ const tests = {
       const sw = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(sw <= 400, `no sideways scrolling (${sw})`);
     }, { width: 390, height: 800 });
+  },
+  async 'details view: description, versions, install this version, pin, back'() {
+    await withPage(state(), async (page, posts) => {
+      await page.locator('#results').getByText('Iris Shaders').click();
+      await page.locator('#details h1', { hasText: 'Big heading' }).waitFor({ timeout: 3000 });
+      assert.ok(await page.locator('#details strong', { hasText: 'bold' }).isVisible());
+      assert.strictEqual(await page.evaluate(() => window.__xss), undefined, 'scripts in descriptions must not run');
+      await page.getByText('coderbot').waitFor({ timeout: 2000 });
+      assert.ok(!/(^|\n)\s*null\s*(\n|$)/.test(await page.locator('#details').innerText()), 'no stray "null" text');
+      await page.getByText('LGPL-3.0').waitFor({ timeout: 2000 });
+      await page.getByRole('tab', { name: 'Versions' }).click();
+      await page.getByText('Iris 1.8.0 beta').waitFor({ timeout: 3000 });
+      await page.locator('#dv-channel').selectOption('beta');
+      await page.waitForTimeout(300);
+      assert.strictEqual(QUERIES.filter((q) => q.path === '/api/versions-of').at(-1).channel, 'beta');
+      await page.locator('#dv-list li', { hasText: 'Iris 1.8.1' }).getByRole('button', { name: 'Install this version' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-version').body, { kind: 'mod', version_id: 'v2' });
+      await page.locator('#dv-list li', { hasText: 'Iris 1.8.1' }).getByRole('button', { name: 'Pin' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/pin').body, { project_id: 'P1', version_id: 'v2' });
+      await page.locator('#dv-list li', { hasText: 'Iris 1.8.1' }).getByText('Iris 1.8.1').click();
+      await page.getByText('Fixed').waitFor({ timeout: 2000 });
+      await page.getByRole('tab', { name: 'Dependencies' }).click();
+      await page.getByText('Sodium').first().waitFor({ timeout: 2000 });
+      await page.getByRole('button', { name: '← Back' }).click();
+      assert.ok(await page.locator('#details').isHidden());
+      assert.ok(await page.locator('#results').isVisible());
+    });
+  },
+  async 'installed mods: turn off, pinned badge'() {
+    MODS.mods[0].pinned = true;
+    try {
+      await withPage(state(), async (page, posts) => {
+        const row = page.locator('#mods li', { hasText: 'Sodium' });
+        await row.getByText('📌 Pinned').waitFor({ timeout: 3000 });
+        await row.getByRole('button', { name: 'Turn off' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/toggle').body, { kind: 'mod', file: 'sodium-1.jar' });
+      });
+    } finally { delete MODS.mods[0].pinned; }
+  },
+  async 'warnings banner offers to install the missing mod'() {
+    WARNINGS = [{ type: 'missing', mod: 'Iris', mod_id: 'iris', other: 'Sodium', other_id: 'sodium' },
+                { type: 'conflict', mod: 'Sodium', mod_id: 'sodium', other: 'OptiFabric', other_id: 'opt' }];
+    try {
+      await withPage(state(), async (page, posts) => {
+        await page.getByText('Iris needs Sodium').waitFor({ timeout: 3000 });
+        await page.getByText("Sodium doesn't work with OptiFabric").waitFor({ timeout: 2000 });
+        await page.getByRole('button', { name: 'Install Sodium' }).click();
+        await page.waitForTimeout(200);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'mod', project_id: 'sodium' });
+      });
+    } finally { WARNINGS = []; }
+  },
+  async 'crash box names suspects and opens the report'() {
+    await withPage(state({ status: 'Minecraft crashed — see the crash details', crash: { file: 'crash.txt', summary: 'Mod loading error has occurred',
+      error: 'java.lang.Exception: boom', suspects: [{ id: 'create', file: 'create-0.5.jar' }], exit_code: 1 } }), async (page, posts) => {
+      await page.getByText('Mod loading error has occurred').waitFor({ timeout: 3000 });
+      assert.ok(!/(^|\n)\s*null\s*(\n|$)/.test(await page.locator('#crash-box').innerText()), 'no stray "null" text');
+      await page.locator('#crash-box').getByRole('button', { name: 'Turn off create-0.5.jar' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/toggle').body, { kind: 'mod', file: 'create-0.5.jar' });
+      await page.getByRole('button', { name: 'Show crash report' }).click();
+      await page.getByText('---- Minecraft Crash Report ----').waitFor({ timeout: 3000 });
+    });
+  },
+  async 'pack tab: play time, settings, worlds, screenshots, servers, export'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('tab', { name: 'Pack', exact: true }).click();
+      await page.getByText('Played 3h 12m').waitFor({ timeout: 3000 });
+      await page.locator('#ps-memory').fill('6G');
+      await page.getByRole('button', { name: 'Save settings' }).click();
+      await page.waitForTimeout(200);
+      assert.strictEqual(posts.find((p) => p.path === '/api/pack-info').body.settings.memory, '6G');
+      await page.getByText('My Survival').waitFor({ timeout: 2000 });
+      await page.locator('#pk-worlds li', { hasText: 'My Survival' }).getByRole('button', { name: 'Back up' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/worlds/backup').body, { world: 'New World' });
+      await page.locator('#pk-backups').getByRole('button', { name: 'Restore' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/worlds/restore').body, { file: 'New World-20261128-100000.zip' });
+      await page.locator('#pk-shots img').first().waitFor({ timeout: 2000 });
+      await page.getByText('mc.hypixel.net').waitFor({ timeout: 2000 });
+      await page.locator('#sv-name').fill('Friends');
+      await page.locator('#sv-ip').fill('1.2.3.4');
+      await page.getByRole('button', { name: 'Add server' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/servers/add').body, { name: 'Friends', ip: '1.2.3.4' });
+      await page.getByRole('button', { name: 'Export .mrpack' }).click();
+      await page.getByText('survival.mrpack').waitFor({ timeout: 2000 });
+    });
+  },
+  async 'skin view uploads with arm style'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('button', { name: 'Change skin' }).click();
+      await page.getByText('Current skin').waitFor({ timeout: 3000 });
+      await page.locator('#skin-file').setInputFiles({ name: 'skin.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') });
+      await page.locator('#skin-slim').check();
+      await page.getByRole('button', { name: 'Upload skin' }).click();
+      await page.waitForTimeout(300);
+      const body = posts.find((p) => p.path === '/api/skin').body;
+      assert.strictEqual(body.variant, 'slim');
+      assert.strictEqual(body.png_b64, Buffer.from('89504e470d0a1a0a', 'hex').toString('base64'));
+    });
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

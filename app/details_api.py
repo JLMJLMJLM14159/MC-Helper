@@ -34,6 +34,13 @@ def get_included(query, body):
     return {"items": details.included(str(query.get("id", "")))}
 
 
+@api("GET", "/api/dependencies")
+@_ok
+def get_dependencies(query, body):
+    return {"items": details.dependencies(str(query.get("id", "")), loader=query.get("loader") or None,
+                                          mc=query.get("mc") or None)}
+
+
 @api("POST", "/api/install-version")
 def post_install_version(query, body):
     try:

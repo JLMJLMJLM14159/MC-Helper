@@ -22,7 +22,9 @@ relay.install_into_portablemc()  # before anything imports portablemc.auth/stand
 import config  # noqa: E402
 
 LONG_POLL_SECONDS = 25.0
-VENDOR_FILES = {"marked.umd.js", "purify.min.js"}  # bundled open-source libraries for the page
+# Files the page loads: bundled open-source libraries, and the page's own extra script.
+VENDOR_FILES = {"marked.umd.js": "vendor/marked.umd.js", "purify.min.js": "vendor/purify.min.js",
+                "features.js": "features.js"}
 MAX_BODY = 512 * 1024 * 1024
 
 # API registry: (method, path) -> fn(query: dict, body: dict) -> (status, json-able)
@@ -137,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/vendor/"):
             name = path[len("/vendor/"):]
             if name in VENDOR_FILES:
-                self._send(200, (APP_DIR / "web" / "vendor" / name).read_bytes(), "application/javascript; charset=utf-8")
+                self._send(200, (APP_DIR / "web" / VENDOR_FILES[name]).read_bytes(), "application/javascript; charset=utf-8")
             else:
                 self._send(404, b"not found", "text/plain")
             return

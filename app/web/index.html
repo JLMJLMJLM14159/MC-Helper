@@ -77,6 +77,27 @@
   #pager button { min-width: 38px; padding: 6px 10px; }
   #pager button[aria-current=page] { background: var(--accent); color: var(--accent-text); border-color: transparent; }
   .count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .clickable { cursor: pointer; }
+  .clickable:hover { text-decoration: underline; }
+  li.mod.off { opacity: .55; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  #details .body { line-height: 1.6; overflow-wrap: anywhere; }
+  #details .body img { max-width: 100%; height: auto; }
+  #details .body ul, .changelog ul { list-style: disc; padding-left: 1.4em; }
+  #details .body ol, .changelog ol { list-style: decimal; padding-left: 1.4em; }
+  #details .body blockquote { border-left: 3px solid var(--line); margin: 0; padding-left: 12px; color: var(--muted); }
+  #details .body pre { white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 6px; }
+  .changelog { background: var(--bg); border-radius: 6px; padding: 6px 10px; margin-top: 6px; font-size: 14px; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+  .gallery img, .shots img { width: 100%; border-radius: 6px; border: 1px solid var(--line); }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .pk-section { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px; }
+  .pk-section h3 { margin: 0 0 8px; font-size: 15px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+  .grid2 label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  textarea { font: inherit; width: 100%; min-height: 80px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -141,6 +162,7 @@
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
       <div id="pct" class="muted" hidden></div>
+      <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
     </section>
     <section class="card" id="downloads-card">
       <h2 style="margin: 0 0 6px;">Downloads</h2>
@@ -158,8 +180,12 @@
       <button role="tab" data-kind="shader">Shaders</button>
       <button role="tab" data-kind="datapack">Data packs</button>
       <button role="tab" data-kind="modpack">Find a modpack</button>
+      <button role="tab" data-kind="pack">Pack</button>
       <button role="tab" data-kind="log">Log</button>
     </div>
+    <div id="details" hidden></div>
+    <div id="skin-area" hidden></div>
+    <div id="pack-area" hidden></div>
     <div id="log-area" hidden>
       <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
         <div class="row" role="group" aria-label="Show">
@@ -172,6 +198,7 @@
           <button id="log-clear">Clear</button>
         </div>
       </div>
+      <pre id="crash-text" class="banner err" hidden style="white-space: pre-wrap; max-height: 40vh; overflow: auto; font-size: 12px;"></pre>
       <div id="log" role="log" aria-live="off"></div>
       <p class="muted" style="font-size: 13px; margin: 8px 0 0;">Also saved in logs\mc-helper.log in the MC Helper folder.</p>
     </div>
@@ -191,6 +218,7 @@
         <button id="world-cancel">Cancel</button>
       </div>
     </div>
+    <div id="warnings" class="banner warn" hidden></div>
     <div id="installed-head" class="row" style="justify-content: space-between; margin: 6px 0 10px;">
       <h2 id="installed-title" style="margin: 0;">Installed</h2>
       <button id="update-all" hidden>Update all</button>
@@ -216,6 +244,8 @@
   </section>
 </main>
 
+<script src="/vendor/marked.umd.js"></script>
+<script src="/vendor/purify.min.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let state = {};
@@ -277,12 +307,14 @@ function render() {
   acc.replaceChildren();
   if (state.account) {
     acc.append(el('span', {}, 'Signed in: ', el('b', {}, state.account.username)), ' ',
-      el('button', { class: 'link', onclick: () => { showSignin = true; render(); } }, 'Sign in again'));
+      el('button', { class: 'link', onclick: () => { showSignin = true; render(); } }, 'Sign in again'), ' · ',
+      el('button', { class: 'link', onclick: () => openSkin() }, 'Change skin'));
   }
   $('signin').hidden = !(showSignin || !state.account);
   $('paste').hidden = !state.signing_in;
   if (state.account && !state.signing_in && showSignin && state.status && state.status.startsWith('Signed in')) showSignin = false;
 
+  if (typeof renderCrash === 'function') renderCrash();
   $('play').disabled = !!state.busy || !state.account || !state.extension_connected || !pack;
   $('status').textContent = state.status || (state.account ? '' : 'Sign in to play.');
   const p = state.progress;
@@ -330,7 +362,7 @@ async function loadPacks() {
       if (p.folder === selected) o.selected = true;
       return o;
     }));
-    sel.disabled = !packs.length;
+    sel.disabled = !packs.length || !!state.busy;
     if (!packs.length) openNewPack(true);
   } catch (e) { showError(e.message); }
 }
@@ -439,7 +471,7 @@ $('play').addEventListener('click', async () => {
 });
 
 // ---------- content tabs ----------
-const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks', log: 'Log' };
+const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks', log: 'Log', pack: 'Pack' };
 let kind = 'mod';
 let page = 1;
 let query = '';
@@ -463,20 +495,26 @@ const fmtCount = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n
 
 function selectTab(k) {
   if (k === 'mod' && isVanilla()) k = 'resourcepack';
+  closeOverlays();
   kind = k;
   document.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.kind === k)));
   $('installed-title').textContent = k === 'datapack' && isVanilla() ? 'Ready for new worlds' : `Installed ${KIND_TITLES[k].toLowerCase()}`;
   $('dp-note').hidden = !(k === 'datapack' && isVanilla());
   for (const id of ['installed-head', 'mods', 'mods-note']) $(id).hidden = k === 'modpack';
   $('log-area').hidden = k !== 'log';
-  $('browse-area').hidden = k === 'log';
+  $('pack-area').hidden = k !== 'pack';
+  $('browse-area').hidden = k === 'log' || k === 'pack';
   if (k === 'log') { $('shader-banner').hidden = true; renderLog(); return; }
+  if (k === 'pack') { $('shader-banner').hidden = true; renderPackTab(); return; }
+  if (k !== 'mod') $('warnings').hidden = true;
   page = 1;
   refreshContent();
 }
 document.querySelectorAll('[role=tab]').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.kind)));
 
 function refreshContent() {
+  if (kind === 'pack') { renderPackTab(); return; }
+  if (kind === 'log') return;
   if (!state.extension_connected) return;
   if (kind === 'modpack') { $('shader-banner').hidden = true; search(page); return; }
   if (!state.pack) return;
@@ -523,6 +561,7 @@ async function loadMods() {
     if (k !== kind) return;
     renderInstalled(items, k);
     $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
+    if (k === 'mod') loadWarnings();
   } catch (e) {
     $('mods-note').textContent = `Couldn't check with Modrinth: ${e.message}`;
   }
@@ -536,9 +575,13 @@ function renderInstalled(items, k) {
       const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…') : m.update
         ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
         : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
-      list.append(el('li', { class: 'mod' }, icon(m.icon_url),
-        el('div', { class: 'grow' }, el('div', { class: 'title' }, m.title), el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'))),
-        badge,
+      const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));
+      if (m.project_id) title.addEventListener('click', () => openDetails(m.project_id, k));
+      const pin = m.pinned ? el('span', { class: 'badge muted', title: 'Update all skips this mod' }, '📌 Pinned') : null;
+      const toggleBtn = k === 'mod' && !m.pending ? el('button', { onclick: () => toggleMod(m.file) }, m.disabled ? 'Turn on' : 'Turn off') : null;
+      list.append(el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, icon(m.icon_url),
+        el('div', { class: 'grow' }, title, el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'))),
+        pin, m.disabled ? null : badge, toggleBtn,
         el('button', { onclick: () => removeItem(m) }, 'Remove')));
     }
     $('update-all').hidden = !items.some((m) => m.update);
@@ -607,7 +650,7 @@ async function search(p = 1) {
         const toWorld = el('button', {}, 'Add to a world…');
         toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world' }));
         list.append(el('li', { class: 'mod' }, icon(r.icon_url),
-          el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), sub, extra),
+          el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), sub, extra),
           el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld));
         continue;
       }
@@ -619,7 +662,7 @@ async function search(p = 1) {
         else contentAction('POST', '/api/install', { kind: k, project_id: r.project_id });
       });
       list.append(el('li', { class: 'mod' }, icon(r.icon_url),
-        el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), el('div', { class: 'sub' }, r.description)),
+        el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), el('div', { class: 'sub' }, r.description)),
         el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn));
     }
     $('results-note').textContent = res.hits.length ? `${res.total.toLocaleString()} results` : 'Nothing found.';
@@ -718,10 +761,8 @@ $('world-cancel').addEventListener('click', async () => {
   poll();
 });
 
-selectTab('mod');
-loadPacks();
-poll();
-setInterval(poll, 1000);
+// Startup happens at the end of /vendor/features.js (loaded next).
 </script>
+<script src="/vendor/features.js"></script>
 </body>
 </html>

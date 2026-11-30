@@ -80,3 +80,16 @@ class VendorRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DependencyTests(unittest.TestCase):
+    def test_dependencies_of_newest_version(self):
+        mr = FakeModrinth()
+        mods.SUBMIT = mr
+        mr.add("api", "Fabric API", "a1", "a.jar", b"A")
+        mr.add("sodium", "Sodium", "s1", "s.jar", b"S")
+        mr.add("iris", "Iris", "i1", "i.jar", b"I")
+        mr.versions["iris"][0]["dependencies"] = [{"project_id": "sodium", "dependency_type": "required"},
+                                                 {"project_id": "api", "dependency_type": "optional"}]
+        deps = details.dependencies("iris")
+        self.assertEqual([(d["title"], d["type"]) for d in deps], [("Sodium", "required"), ("Fabric API", "optional")])

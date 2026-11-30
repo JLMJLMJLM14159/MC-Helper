@@ -1,0 +1,458 @@
+// MC Helper page: details view, warnings, crash box, Pack tab, skin changer.
+// Uses helpers from the main page script ($, el, call, state, kind, selectTab, contentAction, …).
+
+const LOADER_LABELS = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', quilt: 'Quilt', vanilla: 'Vanilla', minecraft: 'Minecraft', iris: 'Iris', optifine: 'OptiFine', datapack: 'Data pack' };
+const kids = (...a) => a.filter((x) => x != null);  // replaceChildren() would print null as text
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+const fmtPlay = (s) => { const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
+
+function markdown(text) {
+  const html = DOMPurify.sanitize(marked.parse(text || ''), { USE_PROFILES: { html: true } });
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  div.querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
+  return div;
+}
+
+function closeOverlays() {
+  const c = $('content');
+  c.classList.remove('overlay');
+  $('details').hidden = true;
+  $('skin-area').hidden = true;
+  c.querySelectorAll(':scope > [data-hidden-by-overlay]').forEach((n) => { n.hidden = false; n.removeAttribute('data-hidden-by-overlay'); });
+}
+
+function showOverlay(id) {
+  closeOverlays();
+  for (const n of $('content').children) {
+    if (n.id !== id && !n.hidden) { n.hidden = true; n.setAttribute('data-hidden-by-overlay', ''); }
+  }
+  $(id).hidden = false;
+  window.scrollTo && $('content').scrollIntoView({ block: 'start' });
+}
+
+// ---------- details view ----------
+let dv = null;  // { id, kind, project, tab, pins }
+
+async function openDetails(projectId, k) {
+  dv = { id: projectId, kind: k, project: null, tab: 'description', pins: {} };
+  const box = $('details');
+  box.replaceChildren(el('button', { onclick: closeDetails }, '← Back'), el('p', { class: 'muted' }, 'Loading from Modrinth…'));
+  showOverlay('details');
+  try {
+    dv.project = await call('GET', `/api/project?id=${encodeURIComponent(projectId)}`);
+    if (state.pack && k !== 'modpack') {
+      try { dv.pins = (await call('GET', '/api/pins')).pins || {}; } catch (_) { dv.pins = {}; }
+    }
+    renderDetails();
+  } catch (e) {
+    box.replaceChildren(el('button', { onclick: closeDetails }, '← Back'), el('p', { class: 'banner err' }, `Couldn't load: ${e.message}`));
+  }
+}
+
+function closeDetails() { dv = null; closeOverlays(); }
+
+function compatNote(p) {
+  const pack = state.pack;
+  if (!pack || dv.kind === 'modpack') return null;
+  const mcOk = (p.game_versions || []).includes(pack.mc_version);
+  const loaderOk = dv.kind !== 'mod' || (p.loaders || []).includes(pack.loader);
+  if (mcOk && loaderOk) return null;
+  return el('p', { class: 'banner warn' }, `This doesn't list support for your modpack (${pack.mc_version} · ${LOADER_LABELS[pack.loader] || pack.loader}).`);
+}
+
+function versionRange(list) {
+  const rel = (list || []).filter((v) => /^\d+(\.\d+)+$/.test(v));
+  if (!rel.length) return (list || []).slice(-1).join('');
+  return rel.length === 1 ? rel[0] : `${rel[0]} – ${rel[rel.length - 1]}`;
+}
+
+function renderDetails() {
+  const p = dv.project;
+  const box = $('details');
+  const installBtn = el('button', { class: 'primary' }, dv.kind === 'modpack' ? 'Install modpack' : 'Install');
+  installBtn.addEventListener('click', () => {
+    installBtn.disabled = true;
+    if (dv.kind === 'modpack') contentAction('POST', '/api/install-modpack', { project_id: p.id });
+    else contentAction('POST', '/api/install', { kind: dv.kind, project_id: p.id });
+  });
+  const links = [['Source', p.source_url], ['Issues', p.issues_url], ['Wiki', p.wiki_url], ['Discord', p.discord_url]]
+    .filter(([, url]) => url).map(([label, url]) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label));
+  const header = el('div', { class: 'row', style: 'align-items: flex-start; gap: 14px; margin: 10px 0;' },
+    p.icon_url ? el('img', { src: p.icon_url, alt: '', style: 'width: 64px; height: 64px; border-radius: 10px;' }) : el('div', { class: 'ph', style: 'width: 64px; height: 64px; border-radius: 10px; background: var(--line);' }),
+    el('div', { class: 'grow' },
+      el('h2', { style: 'margin: 0;' }, p.title),
+      el('div', { class: 'muted' }, p.description || ''),
+      el('div', { class: 'muted', style: 'font-size: 13px; margin-top: 4px;' },
+        (p.members || []).length ? `by ${(p.members || []).map((m) => m.username).join(', ')} · ` : '',
+        `⬇ ${fmtCount(p.downloads || 0)} · ♥ ${fmtCount(p.followers || 0)} · Updated ${fmtDate(p.updated)}`,
+        p.license && p.license.id ? ` · ${p.license.id}` : ''),
+      el('div', { class: 'chips', style: 'margin-top: 6px;' },
+        ...(p.loaders || []).map((l) => el('span', { class: 'chip' }, LOADER_LABELS[l] || l)),
+        el('span', { class: 'chip' }, `Minecraft ${versionRange(p.game_versions)}`),
+        ...(p.categories || []).map((c) => el('span', { class: 'chip' }, c))),
+      links.length ? el('div', { class: 'row', style: 'margin-top: 6px; gap: 12px;' }, ...links) : null),
+    installBtn);
+  const subTabs = [['description', 'Description'], ['versions', 'Versions'], ['gallery', `Gallery (${(p.gallery || []).length})`],
+    ['dependencies', 'Dependencies'], ...(dv.kind === 'modpack' ? [['included', 'Included mods']] : [])];
+  const bar = el('div', { class: 'tabs', role: 'tablist' }, ...subTabs.map(([key, label]) => {
+    const b = el('button', { role: 'tab', 'aria-selected': String(dv.tab === key) }, label);
+    b.addEventListener('click', () => { dv.tab = key; renderDetails(); });
+    return b;
+  }));
+  const body = el('div', { id: 'dv-body' });
+  box.replaceChildren(...kids(el('button', { onclick: closeDetails }, '← Back'), header, compatNote(p), bar, body));
+  ({ description: dvDescription, versions: dvVersions, gallery: dvGallery, dependencies: dvDependencies, included: dvIncluded })[dv.tab](body);
+}
+
+function dvDescription(body) {
+  const d = markdown(dv.project.body);
+  d.className = 'body';
+  body.append(d);
+}
+
+function dvGallery(body) {
+  const g = dv.project.gallery || [];
+  if (!g.length) { body.append(el('p', { class: 'muted' }, 'No pictures.')); return; }
+  body.append(el('div', { class: 'gallery' }, ...g.map((img) => el('figure', { style: 'margin: 0;' },
+    el('a', { href: img.url, target: '_blank', rel: 'noopener noreferrer' }, el('img', { src: img.url, alt: img.title || '', loading: 'lazy' })),
+    img.title ? el('figcaption', { class: 'muted', style: 'font-size: 13px;' }, img.title) : null))));
+}
+
+async function dvDependencies(body) {
+  body.append(el('p', { class: 'muted' }, 'Loading…'));
+  const pack = state.pack;
+  const q = new URLSearchParams({ id: dv.project.id, ...(pack && dv.kind === 'mod' ? { loader: pack.loader, mc: pack.mc_version } : {}) });
+  try {
+    const { items } = await call('GET', '/api/dependencies?' + q);
+    body.replaceChildren(items.length ? el('ul', {}, ...items.map((d) => el('li', { class: 'mod' }, icon(d.icon_url),
+      el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(d.id, 'mod') }, d.title)),
+      el('span', { class: 'badge ' + (d.type === 'required' ? 'up' : 'muted') }, d.type)))) : el('p', { class: 'muted' }, 'Needs nothing else.'));
+  } catch (e) { body.replaceChildren(el('p', { class: 'muted' }, `Couldn't load: ${e.message}`)); }
+}
+
+async function dvIncluded(body) {
+  body.append(el('p', { class: 'muted' }, 'Loading…'));
+  try {
+    const { items } = await call('GET', `/api/included?id=${encodeURIComponent(dv.project.id)}`);
+    body.replaceChildren(el('p', { class: 'muted' }, `${items.length} mods`), el('ul', {}, ...items.map((m) => el('li', { class: 'mod' }, icon(m.icon_url),
+      el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(m.id, 'mod') }, m.title), el('div', { class: 'sub' }, m.description))))));
+  } catch (e) { body.replaceChildren(el('p', { class: 'muted' }, `Couldn't load: ${e.message}`)); }
+}
+
+let dvFilter = null;
+function dvVersions(body) {
+  const p = dv.project;
+  const pack = state.pack;
+  if (!dvFilter || dvFilter.id !== p.id) {
+    dvFilter = { id: p.id, loader: pack && (p.loaders || []).includes(pack.loader) && dv.kind === 'mod' ? pack.loader : '',
+      mc: pack && (p.game_versions || []).includes(pack.mc_version) ? pack.mc_version : '', channel: '', page: 1 };
+  }
+  const sel = (id, label, options, value) => {
+    const s = el('select', { id, 'aria-label': label }, el('option', { value: '' }, `All ${label.toLowerCase()}`),
+      ...options.map((o) => el('option', { value: o }, LOADER_LABELS[o] || o)));
+    s.value = value;
+    s.addEventListener('change', () => { dvFilter[{ 'dv-loader': 'loader', 'dv-mc': 'mc', 'dv-channel': 'channel' }[id]] = s.value; dvFilter.page = 1; loadVersions(); });
+    return s;
+  };
+  body.append(el('div', { class: 'row', style: 'margin-bottom: 8px;' },
+    sel('dv-loader', 'Loaders', p.loaders || [], dvFilter.loader),
+    sel('dv-mc', 'Versions', [...(p.game_versions || [])].reverse(), dvFilter.mc),
+    sel('dv-channel', 'Channels', ['release', 'beta', 'alpha'], dvFilter.channel)),
+  el('ul', { id: 'dv-list' }), el('nav', { id: 'dv-pager', class: 'row', style: 'justify-content: center;' }));
+  loadVersions();
+}
+
+async function loadVersions() {
+  const list = $('dv-list');
+  if (!list) return;
+  list.replaceChildren(el('li', { class: 'muted' }, 'Loading…'));
+  const q = new URLSearchParams({ id: dv.project.id, page: String(dvFilter.page) });
+  for (const k of ['loader', 'mc', 'channel']) if (dvFilter[k]) q.set(k, dvFilter[k]);
+  try {
+    const res = await call('GET', '/api/versions-of?' + q);
+    list.replaceChildren(...res.items.map(versionRow));
+    if (!res.items.length) list.append(el('li', { class: 'muted' }, 'No versions match.'));
+    const pager = $('dv-pager');
+    pager.replaceChildren();
+    if (res.pages > 1) {
+      const b = (label, p, dis) => { const x = el('button', { onclick: () => { dvFilter.page = p; loadVersions(); } }, label); x.disabled = dis; return x; };
+      pager.append(b('‹', res.page - 1, res.page <= 1), el('span', { class: 'muted' }, `Page ${res.page} of ${res.pages}`), b('›', res.page + 1, res.page >= res.pages));
+    }
+  } catch (e) { list.replaceChildren(el('li', { class: 'muted' }, `Couldn't load: ${e.message}`)); }
+}
+
+function versionRow(v) {
+  const typeBadge = el('span', { class: 'chip', style: v.version_type === 'release' ? '' : 'color: var(--up);' }, v.version_type);
+  const changelog = el('div', { class: 'changelog', hidden: '' });
+  const title = el('div', { class: 'title clickable' }, v.name || v.version_number);
+  title.addEventListener('click', () => {
+    if (!changelog.children.length) changelog.append(v.changelog ? markdown(v.changelog) : el('span', { class: 'muted' }, 'No changelog.'));
+    changelog.hidden = !changelog.hidden;
+  });
+  const buttons = [];
+  if (state.pack && dv.kind !== 'modpack') {
+    const inst = el('button', {}, 'Install this version');
+    inst.addEventListener('click', () => { inst.disabled = true; contentAction('POST', '/api/install-version', { kind: dv.kind, version_id: v.id }); });
+    buttons.push(inst);
+    if (dv.kind === 'mod') {
+      const pinned = dv.pins[dv.project.id] === v.id;
+      const pin = el('button', { title: 'Update all will keep this version' }, pinned ? 'Unpin' : 'Pin');
+      pin.addEventListener('click', async () => {
+        try { dv.pins = (await call('POST', '/api/pin', { project_id: dv.project.id, version_id: pinned ? null : v.id })).pins || {}; } catch (e) { showError(e.message); }
+        loadVersions();
+      });
+      buttons.push(pin);
+    }
+  }
+  return el('li', { class: 'mod', style: 'flex-wrap: wrap;' },
+    el('div', { class: 'grow' }, title,
+      el('div', { class: 'sub' }, `${v.version_number} · ${versionRange(v.game_versions)} · ${(v.loaders || []).map((l) => LOADER_LABELS[l] || l).join(', ')} · ${fmtDate(v.date_published)} · ⬇ ${fmtCount(v.downloads || 0)}`),
+      changelog),
+    typeBadge, ...buttons);
+}
+
+// ---------- warnings ----------
+async function loadWarnings() {
+  const box = $('warnings');
+  if (kind !== 'mod' || !state.pack || isVanilla()) { box.hidden = true; return; }
+  try {
+    const { warnings } = await call('GET', '/api/warnings');
+    if (kind !== 'mod') return;
+    box.replaceChildren(...warnings.map((w) => {
+      if (w.type === 'missing') {
+        return el('div', { class: 'row', style: 'justify-content: space-between;' }, `${w.mod} needs ${w.other}.`,
+          el('button', { onclick: () => contentAction('POST', '/api/install', { kind: 'mod', project_id: w.other_id }) }, `Install ${w.other}`));
+      }
+      if (w.type === 'disabled') return el('div', {}, `${w.mod} needs ${w.other}, which is turned off — turn it on below.`);
+      return el('div', {}, `${w.mod} doesn't work with ${w.other}. Turn one of them off.`);
+    }));
+    box.hidden = !warnings.length;
+  } catch (_) { box.hidden = true; }
+}
+
+async function toggleMod(file) {
+  try { await call('POST', '/api/toggle', { kind: 'mod', file }); } catch (e) { showError(e.message); }
+  if (kind === 'mod') loadMods();
+}
+
+// ---------- crash box ----------
+function renderCrash() {
+  const box = $('crash-box');
+  const c = state.crash;
+  if (!c) { box.hidden = true; box.dataset.key = ''; return; }
+  const key = `${c.file}|${c.summary}`;
+  if (box.dataset.key === key && !box.hidden) return;
+  box.dataset.key = key;
+  box.replaceChildren(...kids(
+    el('b', {}, 'Minecraft crashed'), el('div', {}, c.summary || ''),
+    c.error ? el('div', { style: 'font-size: 13px; overflow-wrap: anywhere;' }, c.error) : null,
+    ...(c.suspects || []).map((s) => el('div', { class: 'row', style: 'margin-top: 6px;' }, `Likely cause: ${s.id}`,
+      s.file ? el('button', { onclick: () => toggleMod(s.file) }, `Turn off ${s.file}`) : null)),
+    el('div', { class: 'row', style: 'margin-top: 8px;' }, el('button', { onclick: showCrashReport }, 'Show crash report'))));
+  box.hidden = false;
+}
+
+async function showCrashReport() {
+  selectTab('log');
+  const pre = $('crash-text');
+  try {
+    const { text } = await call('GET', '/api/crash');
+    pre.textContent = text || 'No crash report file was written — see the Game lines below.';
+  } catch (e) { pre.textContent = `Couldn't load the crash report: ${e.message}`; }
+  pre.hidden = false;
+}
+
+// ---------- Pack tab ----------
+function readFileB64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const bytes = new Uint8Array(r.result);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      resolve(btoa(bin));
+    };
+    r.onerror = () => reject(new Error('Could not read the file'));
+    r.readAsArrayBuffer(file);
+  });
+}
+
+function filePicker(accept, onFile) {
+  const input = el('input', { type: 'file', accept, hidden: '' });
+  input.addEventListener('change', () => { if (input.files[0]) onFile(input.files[0]); input.value = ''; });
+  return input;
+}
+
+async function renderPackTab() {
+  const area = $('pack-area');
+  const pack = state.pack;
+  if (!pack) { area.replaceChildren(el('p', { class: 'muted' }, 'Create a modpack first.')); return; }
+  area.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
+  let info;
+  try { info = await call('GET', '/api/pack-info'); } catch (e) { area.replaceChildren(el('p', { class: 'muted' }, e.message)); return; }
+  const iconImg = el('div', { style: 'width: 64px; height: 64px; border-radius: 10px; background: var(--line);' });
+  if (info.has_icon) {
+    call('GET', `/api/pack-icon?folder=${encodeURIComponent(pack.folder)}`).then((r) => {
+      if (r.png_b64) iconImg.replaceWith(el('img', { src: `data:image/png;base64,${r.png_b64}`, alt: '', style: 'width: 64px; height: 64px; border-radius: 10px;' }));
+    }).catch(() => {});
+  }
+  const iconInput = filePicker('image/png', async (f) => {
+    try { await call('POST', '/api/pack-icon', { png_b64: await readFileB64(f) }); renderPackTab(); } catch (e) { showError(e.message); }
+  });
+  const importInput = filePicker('.mrpack', async (f) => contentAction('POST', '/api/import-modpack', { mrpack_b64: await readFileB64(f) }));
+  const exportNote = el('span', { class: 'muted', style: 'font-size: 13px;' });
+  const exportBtn = el('button', {}, 'Export .mrpack');
+  exportBtn.addEventListener('click', async () => {
+    try { const r = await call('POST', '/api/export-modpack'); exportNote.textContent = `Saved ${r.file} in the exports folder`; } catch (e) { showError(e.message); }
+  });
+  const stats = info.stats || {};
+  const header = el('div', { class: 'row', style: 'gap: 14px; align-items: center;' }, iconImg,
+    el('div', { class: 'grow' }, el('h2', { style: 'margin: 0;' }, pack.name),
+      el('div', { class: 'muted' }, `${pack.mc_version} · ${LOADER_LABELS[pack.loader] || pack.loader}`),
+      el('div', { class: 'muted', style: 'font-size: 13px;' }, `Played ${fmtPlay(stats.play_seconds || 0)}` + (stats.last_played ? ` · Last played ${fmtDate(stats.last_played)}` : ' · Not played yet'))),
+    el('div', { class: 'row' }, el('button', { onclick: () => iconInput.click() }, 'Change icon'), iconInput, exportBtn,
+      el('button', { onclick: () => importInput.click() }, 'Import .mrpack'), importInput));
+
+  const st = info.settings || {};
+  const field = (id, label, value, placeholder) => el('label', {}, label, el('input', { id, type: 'text', value: value == null ? '' : String(value), placeholder }));
+  const settings = el('div', { class: 'pk-section' }, el('h3', {}, 'Settings'),
+    el('div', { class: 'grid2' }, field('ps-memory', 'Memory', st.memory, '4G (default)'), field('ps-w', 'Window width', st.width, 'Minecraft default'),
+      field('ps-h', 'Window height', st.height, 'Minecraft default')),
+    el('label', { style: 'display: grid; gap: 4px; font-size: 13px; color: var(--muted); margin-top: 8px;' }, 'Extra Java options',
+      el('input', { id: 'ps-jvm', type: 'text', value: st.jvm_args || '', placeholder: 'e.g. -XX:+UseZGC' })),
+    el('div', { class: 'row', style: 'margin-top: 8px;' }, el('button', { class: 'primary', onclick: saveSettings }, 'Save settings')));
+
+  const notes = el('div', { class: 'pk-section' }, el('h3', {}, 'Notes'), el('textarea', { id: 'ps-notes' }),
+    el('div', { class: 'row', style: 'margin-top: 8px;' }, el('button', { onclick: async () => {
+      try { await call('POST', '/api/pack-info', { notes: $('ps-notes').value }); } catch (e) { showError(e.message); }
+    } }, 'Save notes')));
+  const worldsSec = el('div', { class: 'pk-section' }, el('div', { class: 'row', style: 'justify-content: space-between;' }, el('h3', {}, 'Worlds'),
+    el('button', { onclick: () => contentAction('POST', '/api/open-folder', { which: 'saves' }) }, 'Open folder')),
+    el('ul', { id: 'pk-worlds' }), el('h3', { style: 'margin-top: 10px;' }, 'Backups'), el('ul', { id: 'pk-backups' }));
+  const shotsSec = el('div', { class: 'pk-section' }, el('div', { class: 'row', style: 'justify-content: space-between;' }, el('h3', {}, 'Screenshots'),
+    el('button', { onclick: () => contentAction('POST', '/api/open-folder', { which: 'screenshots' }) }, 'Open folder')),
+    el('div', { id: 'pk-shots', class: 'shots' }), el('div', { id: 'pk-shot-big' }));
+  const serversSec = el('div', { class: 'pk-section' }, el('h3', {}, 'Multiplayer servers'), el('ul', { id: 'pk-servers' }),
+    el('div', { class: 'row', style: 'margin-top: 8px;' }, el('input', { id: 'sv-name', type: 'text', placeholder: 'Name' }),
+      el('input', { id: 'sv-ip', type: 'text', placeholder: 'Address (e.g. play.example.net)' }),
+      el('button', { onclick: () => serverAction('/api/servers/add', { name: $('sv-name').value, ip: $('sv-ip').value }) }, 'Add server')));
+  area.replaceChildren(header, exportNote, settings, notes, worldsSec, shotsSec, serversSec);
+  $('ps-notes').value = info.notes || '';
+  loadWorlds();
+  loadShots();
+  loadServers();
+}
+
+async function saveSettings() {
+  const v = (id) => $(id).value.trim();
+  try {
+    await call('POST', '/api/pack-info', { settings: { memory: v('ps-memory') || null, jvm_args: v('ps-jvm'), width: v('ps-w') || null, height: v('ps-h') || null } });
+  } catch (e) { showError(e.message); }
+}
+
+async function loadWorlds() {
+  try {
+    const { worlds, backups } = await call('GET', '/api/worlds');
+    $('pk-worlds').replaceChildren(...worlds.map((w) => el('li', { class: 'mod' },
+      el('div', { class: 'grow' }, el('div', { class: 'title' }, w.name), el('div', { class: 'sub' }, `${w.folder} · ${fmtBytes(w.size)} · Last played ${fmtDate(w.last_played)}`)),
+      el('button', { onclick: () => contentAction('POST', '/api/worlds/backup', { world: w.folder }) }, 'Back up'),
+      el('button', { onclick: async () => {
+        if (!confirm(`Move "${w.name}" to deleted-worlds? It isn't erased.`)) return;
+        try { await call('POST', '/api/worlds/delete', { world: w.folder }); } catch (e) { showError(e.message); }
+        loadWorlds();
+      } }, 'Delete'))));
+    if (!worlds.length) $('pk-worlds').append(el('li', { class: 'muted' }, 'No worlds yet.'));
+    $('pk-backups').replaceChildren(...backups.map((b) => el('li', { class: 'mod' },
+      el('div', { class: 'grow' }, el('div', { class: 'title' }, b.world), el('div', { class: 'sub' }, `${b.file} · ${fmtBytes(b.size)}`)),
+      el('button', { onclick: async () => {
+        try { const r = await call('POST', '/api/worlds/restore', { file: b.file }); showError(null); $('pk-backups').prepend(el('li', { class: 'muted' }, `Restored as "${r.folder}"`)); } catch (e) { showError(e.message); }
+        loadWorlds();
+      } }, 'Restore'))));
+    if (!backups.length) $('pk-backups').append(el('li', { class: 'muted' }, 'No backups yet.'));
+  } catch (e) { $('pk-worlds').replaceChildren(el('li', { class: 'muted' }, e.message)); }
+}
+
+async function loadShots() {
+  const grid = $('pk-shots');
+  try {
+    const { shots } = await call('GET', '/api/screenshots');
+    grid.replaceChildren();
+    if (!shots.length) { grid.append(el('p', { class: 'muted', style: 'grid-column: 1 / -1;' }, 'No screenshots yet (press F2 in game).')); return; }
+    for (const s of shots.slice(0, 24)) {
+      const img = el('img', { alt: s.file, title: s.file, class: 'clickable' });
+      grid.append(img);
+      call('GET', `/api/screenshot?file=${encodeURIComponent(s.file)}`).then((r) => {
+        img.src = `data:image/png;base64,${r.png_b64}`;
+        img.addEventListener('click', () => $('pk-shot-big').replaceChildren(el('img', { src: img.src, alt: s.file, style: 'width: 100%; margin-top: 8px;' }),
+          el('div', { class: 'row' }, el('span', { class: 'muted' }, s.file), el('button', { onclick: async () => {
+            if (!confirm(`Delete ${s.file}?`)) return;
+            try { await call('POST', '/api/screenshots/delete', { file: s.file }); } catch (e) { showError(e.message); }
+            $('pk-shot-big').replaceChildren();
+            loadShots();
+          } }, 'Delete'))));
+      }).catch(() => {});
+    }
+    if (shots.length > 24) grid.append(el('p', { class: 'muted' }, `+${shots.length - 24} more — use Open folder`));
+  } catch (e) { grid.replaceChildren(el('p', { class: 'muted' }, e.message)); }
+}
+
+async function serverAction(path, body) {
+  try { await call('POST', path, body); if (path.endsWith('/add')) { $('sv-name').value = ''; $('sv-ip').value = ''; } } catch (e) { showError(e.message); }
+  loadServers();
+}
+
+async function loadServers() {
+  try {
+    const { servers } = await call('GET', '/api/servers');
+    $('pk-servers').replaceChildren(...servers.map((s) => el('li', { class: 'mod' },
+      el('div', { class: 'grow' }, el('div', { class: 'title' }, s.name), el('div', { class: 'sub' }, s.ip)),
+      el('button', { 'aria-label': `Move ${s.name} up`, onclick: () => serverAction('/api/servers/move', { index: s.index, delta: -1 }) }, '↑'),
+      el('button', { 'aria-label': `Move ${s.name} down`, onclick: () => serverAction('/api/servers/move', { index: s.index, delta: 1 }) }, '↓'),
+      el('button', { onclick: () => {
+        const name = prompt('Server name:', s.name); if (name === null) return;
+        const ip = prompt('Server address:', s.ip); if (ip === null) return;
+        serverAction('/api/servers/update', { index: s.index, name, ip });
+      } }, 'Edit'),
+      el('button', { onclick: () => { if (confirm(`Remove ${s.name}?`)) serverAction('/api/servers/remove', { index: s.index }); } }, 'Remove'))));
+    if (!servers.length) $('pk-servers').append(el('li', { class: 'muted' }, 'No servers yet.'));
+  } catch (e) { $('pk-servers').replaceChildren(el('li', { class: 'muted' }, e.message)); }
+}
+
+// ---------- skin ----------
+async function openSkin() {
+  const area = $('skin-area');
+  area.replaceChildren(el('button', { onclick: closeOverlays }, '← Back'), el('p', { class: 'muted' }, 'Loading your skin…'));
+  showOverlay('skin-area');
+  let skin = null;
+  try { skin = await call('GET', '/api/skin'); } catch (e) { area.append(el('p', { class: 'banner err' }, e.message)); return; }
+  const file = el('input', { id: 'skin-file', type: 'file', accept: 'image/png' });
+  const radio = (id, value, label) => el('label', {}, el('input', { id, type: 'radio', name: 'skin-variant', value }), ` ${label}`);
+  const status = el('p', { class: 'muted' });
+  const upload = el('button', { class: 'primary' }, 'Upload skin');
+  upload.addEventListener('click', async () => {
+    if (!file.files[0]) { status.textContent = 'Pick a PNG skin file first.'; return; }
+    const variant = $('skin-slim').checked ? 'slim' : 'classic';
+    try { await call('POST', '/api/skin', { png_b64: await readFileB64(file.files[0]), variant }); status.textContent = 'Skin changed. Rejoin worlds/servers to see it.'; openSkin(); }
+    catch (e) { status.textContent = e.message; }
+  });
+  area.replaceChildren(...kids(el('button', { onclick: closeOverlays }, '← Back'),
+    el('h2', {}, 'Current skin'),
+    skin.skin_url ? el('img', { class: 'skin-img', src: skin.skin_url, alt: 'Your skin texture' }) : el('p', { class: 'muted' }, 'Default skin.'),
+    el('p', { class: 'muted' }, `${skin.name} · ${skin.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms'}`),
+    (skin.capes || []).length ? el('p', { class: 'muted' }, `Capes: ${skin.capes.map((c) => c.alias + (c.active ? ' (on)' : '')).join(', ')}`) : null,
+    el('div', { class: 'pk-section' }, el('h3', {}, 'Upload a new skin'),
+      el('p', { class: 'muted', style: 'font-size: 13px;' }, 'A 64×64 PNG skin file.'), file,
+      el('div', { class: 'row', style: 'margin: 8px 0;' }, radio('skin-classic', 'classic', 'Classic arms'), radio('skin-slim', 'slim', 'Slim arms')),
+      el('div', { class: 'row' }, upload, el('button', { onclick: async () => {
+        if (!confirm('Reset to the default skin?')) return;
+        try { await call('POST', '/api/skin/reset'); openSkin(); } catch (e) { status.textContent = e.message; }
+      } }, 'Reset to default')), status)));
+  $(skin.variant === 'slim' ? 'skin-slim' : 'skin-classic').checked = true;
+}
+
+// ---------- startup ----------
+selectTab('mod');
+loadPacks();
+poll();
+setInterval(poll, 1000);
