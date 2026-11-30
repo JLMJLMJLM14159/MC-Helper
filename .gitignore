@@ -6,3 +6,5 @@ config.json
 dist/
 dist/
 logs/
+exports/
+backups/

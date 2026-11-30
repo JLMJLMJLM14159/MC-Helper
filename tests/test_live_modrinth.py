@@ -108,3 +108,36 @@ class LiveVanilla(unittest.TestCase):
         self.assertEqual(r["where"], "new-world")
         self.assertTrue(any(p.suffix == ".zip" for p in (d / "new-world-datapacks").iterdir()))
         self.assertTrue(any((d / "resourcepacks").iterdir()))
+
+
+@unittest.skipUnless(os.environ.get("LIVE") == "1", "live Modrinth")
+class LiveDetails(unittest.TestCase):
+    def test_details_versions_install_version_export_import(self):
+        import details
+        mods.SUBMIT = None
+        g = Path(tempfile.mkdtemp())
+        pack = packs.create_pack(g, "Live", "1.21.1", "fabric", "0.16.9")
+        d = packs.pack_dir(g, pack["folder"])
+        with NetWorker({}):
+            p = details.project("sodium")
+            vs = details.versions("sodium", loader="fabric", mc="1.21.1", channel="release")
+            deps = details.dependencies("iris", loader="fabric", mc="1.21.1")
+            inc = details.included("fabulously-optimized")
+            older = vs["items"][-1]
+            r = details.install_version(d, older["id"], kind="mod", mc_version="1.21.1", loader="fabric")
+            newest = vs["items"][0]
+            r2 = details.install_version(d, newest["id"], kind="mod", mc_version="1.21.1", loader="fabric")
+            warns = mods.warnings(d / "mods")
+            data = mrpack.export_pack(g, pack["folder"])
+            again = mrpack.install_mrpack_bytes(g, data)
+        print(f"\n  {p['title']} by {[m['username'] for m in p['members']][:2]} | {vs['total']} fabric 1.21.1 releases |"
+              f" iris needs {[x['title'] for x in deps if x['type']=='required']} | FO includes {len(inc)} mods |"
+              f" old→{r['added']} new→{r2['added']} | warnings {warns} | re-imported {again['name']}")
+        self.assertTrue(p["body"])
+        self.assertGreater(vs["total"], 1)
+        self.assertTrue(all("fabric" in v["loaders"] and "1.21.1" in v["game_versions"] for v in vs["items"]))
+        self.assertTrue(any(x["title"] == "Sodium" for x in deps))
+        self.assertGreater(len(inc), 10)
+        self.assertEqual(sorted(x.name for x in (d / "mods").iterdir()), sorted(set(r2["added"])))
+        self.assertEqual(sorted(x.name for x in (packs.pack_dir(g, again["folder"]) / "mods").iterdir()),
+                         sorted(x.name for x in (d / "mods").iterdir()))

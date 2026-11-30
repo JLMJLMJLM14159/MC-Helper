@@ -77,6 +77,37 @@ FIND A MODPACK
 The last tab searches Modrinth modpacks (Fabric, NeoForge, Forge). Installing
 one creates a new modpack in the box at the top with everything in it.
 
+DETAILS PAGES
+-------------
+Click any mod, pack or modpack's name to see its full Modrinth page:
+description, every version (filter by loader, Minecraft version, release or
+beta; click a version for its changelog), pictures, what it needs, and for
+modpacks the mods inside. "Install this version" installs exactly that one;
+"Pin" keeps it there when you click Update all.
+
+MANAGING A MODPACK (the Pack tab)
+---------------------------------
+- Play time and last played, icon, notes.
+- Settings: memory, extra Java options, window size.
+- Worlds: back up (zips in game\backups), restore (as a copy - never
+  overwrites), delete (moved to game\deleted-worlds).
+- Screenshots, and the multiplayer server list (close Minecraft first).
+- Export .mrpack (saved in the exports folder) to share or upload to
+  Modrinth; Import .mrpack to make a modpack from a file.
+
+MODS
+----
+- "Turn off" a mod without deleting it (it's renamed to .jar.disabled).
+- Warnings appear above the list when a mod needs one you don't have,
+  needs one that's turned off, or doesn't work with another one.
+- If Minecraft crashes, the left column shows what the crash report says and
+  which mod it names, with a button to turn that mod off.
+
+SKIN
+----
+"Change skin" next to your name: upload a 64x64 PNG (classic or slim arms)
+or reset to the default skin.
+
 LOG
 ---
 The Log tab shows what MC Helper is doing (downloads, sign-in, errors, the
@@ -92,6 +123,8 @@ GOOD TO KNOW
 - Memory: edit config.json (created after first sign-in), e.g. "memory": "6G".
 - Everything lives in this folder. Delete the folder to remove it all.
 - Uses PortableMC 4.4.1 (GPL-3.0, app\portablemc\LICENSE) for sign-in and launching.
+- The page uses marked (MIT) and DOMPurify (Apache-2.0/MPL-2.0) to show Modrinth
+  descriptions safely; licences in app\web\vendor.
   This copy is modified: changes in app\portablemc\forge.py are marked
   "mc-helper patch" (newer Forge/NeoForge installers; Mojang mappings
   downloaded through Firefox).
