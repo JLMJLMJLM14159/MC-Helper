@@ -94,4 +94,14 @@ async function worker() {
   }
 }
 
+// Heartbeat: tells MC Helper Firefox is still here even while every worker is busy
+// with a long download.
+async function heartbeat() {
+  for (;;) {
+    try { await fetch(SERVER + '/relay/ping', { method: 'POST', headers: LOCAL, cache: 'no-store' }); } catch (_) {}
+    await sleep(10000);
+  }
+}
+
+heartbeat();
 for (let i = 0; i < WORKERS; i++) worker();

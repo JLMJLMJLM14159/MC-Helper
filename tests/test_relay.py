@@ -131,3 +131,54 @@ class PatchedDownloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinalReviewRelayTests(unittest.TestCase):
+
+    def test_submit_fails_fast_when_never_connected(self):
+        import time
+        t = time.time()
+        with self.assertRaises(relay.RelayError) as cm:
+            relay.Relay().submit("GET", "https://x.test/a", {}, None, timeout=60)
+        self.assertLess(time.time() - t, 1.0)
+        self.assertIn("extension not connected", str(cm.exception))
+
+    def test_submit_aborts_when_extension_goes_silent(self):
+        import time
+        r = relay.Relay(connected_window=0.5)
+        r.heartbeat()
+        t = time.time()
+        with self.assertRaises(relay.RelayError):
+            r.submit("GET", "https://x.test/a", {}, None, timeout=60)
+        self.assertLess(time.time() - t, 3.0)
+
+    def test_heartbeat_keeps_connected(self):
+        r = relay.Relay(connected_window=0.5)
+        r.heartbeat()
+        self.assertTrue(r.connected())
+
+    def test_timeout_counts_from_pickup_not_queue(self):
+        import threading, time
+        r = relay.Relay()
+        r.heartbeat()
+        out = {}
+
+        def late_worker():
+            time.sleep(1.0)          # job sits in the queue longer than its timeout
+            job = r.next_job(1)
+            r.complete(job["id"], 200, {}, b"ok")
+
+        threading.Thread(target=late_worker).start()
+        out["r"] = r.submit("GET", "https://x.test/a", {}, None, timeout=0.5)
+        self.assertEqual(out["r"][2], b"ok")
+
+    def test_timeout_after_pickup_raises(self):
+        r = relay.Relay()
+        import threading
+        threading.Thread(target=lambda: r.next_job(1)).start()  # picks up, never answers
+        with self.assertRaises(relay.RelayError):
+            r.submit("GET", "https://x.test/a", {}, None, timeout=0.5)
+
+    def test_download_timeout_scales_with_size(self):
+        self.assertEqual(relay.download_timeout(None), relay.DOWNLOAD_TIMEOUT)
+        self.assertGreater(relay.download_timeout(200 * 1024 * 1024), relay.DOWNLOAD_TIMEOUT)

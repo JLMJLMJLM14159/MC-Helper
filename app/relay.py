@@ -16,6 +16,7 @@ from typing import Dict, Optional, Tuple
 
 DOWNLOAD_THREADS = 8
 DOWNLOAD_TIMEOUT = 600.0
+MIN_DOWNLOAD_SPEED = 32 * 1024  # bytes/s assumed for big files over a slow VPN
 CONNECTED_WINDOW = 30.0
 
 NOT_CONNECTED_MSG = ("Firefox helper extension not connected — open Firefox with the "
@@ -29,19 +30,30 @@ class RelayError(Exception):
 class Relay:
     """A job queue between the local program (submit) and the extension (next_job/complete)."""
 
-    def __init__(self) -> None:
+    def __init__(self, connected_window: float = CONNECTED_WINDOW) -> None:
         self._jobs: "queue.Queue[dict]" = queue.Queue()
         self._pending: Dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.connected_window = connected_window
         self.last_seen = 0.0
 
+    def heartbeat(self) -> None:
+        self.last_seen = time.time()
+
     def connected(self) -> bool:
-        return time.time() - self.last_seen < CONNECTED_WINDOW
+        return time.time() - self.last_seen < self.connected_window
 
     def submit(self, method: str, url: str, headers: dict, body: Optional[bytes],
                timeout: float = 120.0) -> Tuple[int, dict, bytes]:
+        """Queue a request for the extension and wait for its answer.
+
+        Fails at once if the extension isn't connected, and as soon as it goes silent.
+        `timeout` counts from when the extension picks the job up, not from queueing.
+        """
+        if not self.connected():
+            raise RelayError(NOT_CONNECTED_MSG)
         job_id = uuid.uuid4().hex
-        slot = {"event": threading.Event(), "result": None}
+        slot = {"event": threading.Event(), "result": None, "picked": None}
         with self._lock:
             self._pending[job_id] = slot
         self._jobs.put({
@@ -51,12 +63,17 @@ class Relay:
             "headers": dict(headers or {}),
             "body_b64": base64.b64encode(body).decode("ascii") if body is not None else None,
         })
-        if not slot["event"].wait(timeout):
+        while not slot["event"].wait(0.25):
+            picked = slot["picked"]
+            if not self.connected():
+                error = RelayError(NOT_CONNECTED_MSG)
+            elif picked is not None and time.time() - picked > timeout:
+                error = RelayError(f"timed out waiting for Firefox: {method} {url}")
+            else:
+                continue
             with self._lock:
                 self._pending.pop(job_id, None)
-            if not self.connected():
-                raise RelayError(NOT_CONNECTED_MSG)
-            raise RelayError(f"timed out waiting for Firefox: {method} {url}")
+            raise error
         result = slot["result"]
         if isinstance(result, RelayError):
             raise result
@@ -71,8 +88,10 @@ class Relay:
                 remaining = max(0.0, deadline - time.time())
                 job = self._jobs.get(timeout=remaining) if remaining > 0 else self._jobs.get_nowait()
                 with self._lock:
-                    live = job["id"] in self._pending
-                if live:
+                    slot = self._pending.get(job["id"])
+                    if slot is not None:
+                        slot["picked"] = time.time()
+                if slot is not None:
                     return job
                 # Submitter already gave up on this job; skip it.
         except queue.Empty:
@@ -81,6 +100,7 @@ class Relay:
             self.last_seen = time.time()
 
     def _resolve(self, job_id: str, result) -> bool:
+        self.heartbeat()
         with self._lock:
             slot = self._pending.pop(job_id, None)
         if slot is None:
@@ -130,6 +150,12 @@ def _make_http_request():
     return http_request
 
 
+def download_timeout(size: Optional[int]) -> float:
+    if not size:
+        return DOWNLOAD_TIMEOUT
+    return max(DOWNLOAD_TIMEOUT, size / MIN_DOWNLOAD_SPEED)
+
+
 def _fetch_entry(thread_id: int, entry):
     from portablemc.download import DownloadResultError, DownloadResultProgress
 
@@ -137,7 +163,7 @@ def _fetch_entry(thread_id: int, entry):
         return DownloadResultError(thread_id, entry, code, origin)
 
     try:
-        status, _headers, body = RELAY.submit("GET", entry.url, {}, None, timeout=DOWNLOAD_TIMEOUT)
+        status, _headers, body = RELAY.submit("GET", entry.url, {}, None, timeout=download_timeout(entry.size))
     except RelayError as e:
         return error(DownloadResultError.CONNECTION, e)
     if status == 404:

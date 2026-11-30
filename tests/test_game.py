@@ -196,3 +196,34 @@ class LiveInstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinalReviewGameTests(GameTestBase):
+
+    def test_callback_error_does_not_cancel_pending_sign_in(self):
+        game.LOGIN.start("me@example.com")
+        game.LOGIN.complete(urlencode({"error": "access_denied", "error_description": "evil"}), from_callback=True)
+        self.assertIsNotNone(game.LOGIN.pending)
+
+    def test_download_error_is_summarised(self):
+        from portablemc.standard import DownloadError
+        from portablemc.download import DownloadEntry
+        game.RELAY_CONNECTED = lambda: True
+        PlayTests._store_session(self, {})
+        errs = [(DownloadEntry(f"https://x.test/{i}", Path(f"/tmp/{i}")), "connection", None) for i in range(500)]
+
+        class V:
+            auth_session = None
+            def install(self, watcher=None):
+                raise DownloadError(errs)
+
+        orig_v = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: True
+        game.make_version = lambda: V()
+        try:
+            game.play()
+        finally:
+            MicrosoftAuthSession.validate = orig_v
+        self.assertIn("500 files", game.STATE["error"])
+        self.assertNotIn("DownloadEntry", game.STATE["error"])
+        self.assertLess(len(game.STATE["error"]), 200)

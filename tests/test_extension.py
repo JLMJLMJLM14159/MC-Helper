@@ -23,6 +23,11 @@ class ExtensionTests(unittest.TestCase):
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         env = dict(os.environ, NODE_USE_ENV_PROXY="1", NODE_NO_WARNINGS="1")
         cls.node = subprocess.Popen(["node", str(BG)], env=env)
+        import time
+        for _ in range(100):
+            if cls.relay.connected():
+                break
+            time.sleep(0.1)
 
     @classmethod
     def tearDownClass(cls):

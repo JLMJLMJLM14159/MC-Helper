@@ -26,6 +26,7 @@ class FakeWorker:
         self._thread = threading.Thread(target=self._run, daemon=True)
 
     def __enter__(self):
+        self.relay.heartbeat()
         self._thread.start()
         return self
 

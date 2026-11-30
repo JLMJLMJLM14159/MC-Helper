@@ -12,7 +12,7 @@ from server import api, AUTH_CALLBACK, STATE_PROVIDERS
 from portablemc.auth import AuthDatabase, AuthError, DoesNotOwnMinecraftError, MicrosoftAuthSession
 from portablemc.fabric import FabricVersion
 from portablemc.http import HttpError
-from portablemc.standard import (Context, DownloadCompleteEvent, DownloadProgressEvent,
+from portablemc.standard import (Context, DownloadCompleteEvent, DownloadError, DownloadProgressEvent,
                                  DownloadStartEvent, VersionLoadingEvent, Watcher)
 
 # PortableMC's own Microsoft app (from portablemc/cli/__init__.py) — sign-in is done by
@@ -86,8 +86,11 @@ class Login:
             "response_mode": "fragment",
         })
 
-    def complete(self, query: str) -> None:
-        """Receive the sign-in result: a query string, or a pasted URL containing one."""
+    def complete(self, query: str, from_callback: bool = False) -> None:
+        """Receive the sign-in result: a query string, or a pasted URL containing one.
+
+        `from_callback` results arrive on an unauthenticated URL any web page can load, so
+        an error from there is shown but doesn't cancel the sign-in in progress."""
         pending = self.pending
         if pending is None:
             return
@@ -97,7 +100,8 @@ class Login:
                 text = text.split(sep, 1)[1]
         qs = {k: v[0] for k, v in parse_qs(text).items()}
         if "error" in qs:
-            self.pending = None
+            if not from_callback:
+                self.pending = None
             _set(status="", error="Sign-in failed: " + qs.get("error_description", qs["error"]))
             return
         if "code" not in qs or "id_token" not in qs:
@@ -202,6 +206,12 @@ def _play() -> None:
         _set(status="Minecraft is running", progress=None)
         env.run()
         _set(status="Minecraft closed")
+    except DownloadError as e:
+        if not RELAY_CONNECTED():
+            msg = relay.NOT_CONNECTED_MSG
+        else:
+            msg = f"{len(e.errors)} files failed to download through Firefox — click Play to try again"
+        _set(error=msg, status="", progress=None)
     except Exception as e:  # show anything unexpected on the page
         _set(error=_friendly(e, "Couldn't start Minecraft"), status="")
     finally:
@@ -222,7 +232,7 @@ def _state() -> dict:
 
 
 STATE_PROVIDERS.append(_state)
-AUTH_CALLBACK.append(lambda q: LOGIN.complete(q))
+AUTH_CALLBACK.append(lambda q: LOGIN.complete(q, from_callback=True))
 
 
 @api("POST", "/api/login")

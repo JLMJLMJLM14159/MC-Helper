@@ -60,6 +60,8 @@ class ServerTests(unittest.TestCase):
     def test_relay_roundtrip_over_http(self):
         result = {}
 
+        self.relay.heartbeat()  # an extension is connected
+
         def submit():
             result["r"] = self.relay.submit("POST", "https://x.test/a", {"K": "V"}, b"in", timeout=10)
 
@@ -78,6 +80,8 @@ class ServerTests(unittest.TestCase):
 
     def test_relay_error_over_http(self):
         result = {}
+
+        self.relay.heartbeat()  # an extension is connected
 
         def submit():
             try:
@@ -120,3 +124,17 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinalReviewServerTests(ServerTests):
+
+    def test_ping_updates_heartbeat(self):
+        self.relay.last_seen = 0
+        status, _, _ = self.req("POST", "/relay/ping", body=b"", headers={"X-MC-Helper": "1"})
+        self.assertEqual(status, 204)
+        self.assertTrue(self.relay.connected())
+
+    def test_index_cannot_be_framed(self):
+        _, headers, _ = self.req("GET", "/")
+        self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+        self.assertIn("frame-ancestors 'none'", headers.get("Content-Security-Policy", ""))

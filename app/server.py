@@ -102,7 +102,9 @@ class Handler(BaseHTTPRequestHandler):
                            "text/html; charset=utf-8", {"Access-Control-Allow-Origin": "*"})
                 return
             page = (APP_DIR / "web" / "index.html").read_bytes()
-            self._send(200, page, "text/html; charset=utf-8")
+            self._send(200, page, "text/html; charset=utf-8", {
+                "X-Frame-Options": "DENY",
+                "Content-Security-Policy": "frame-ancestors 'none'"})
             return
         if not self._guard():
             return
@@ -130,6 +132,10 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
         except ValueError:
             self._send(413)
+            return
+        if path == "/relay/ping":
+            self.relay_obj.heartbeat()
+            self._send(204)
             return
         if path.startswith("/relay/result/"):
             job_id = path.rsplit("/", 1)[1]
