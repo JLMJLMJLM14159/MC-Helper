@@ -213,6 +213,40 @@ def post_open_folder(query, body):
     return {"ok": True}
 
 
+@api("POST", "/api/export-modpack")
+@_guarded
+def post_export_modpack(query, body):
+    import mrpack
+    from datetime import datetime
+    sel = packs_api.selected()
+    if sel is None:
+        raise ValueError(packs_api.NO_PACK)
+    folder, pack, _work = sel
+    data = mrpack.export_pack(packs_api.GAME_DIR, folder)
+    out_dir = packs_api.GAME_DIR.parent / "exports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{folder}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.mrpack"
+    out.write_bytes(data)
+    OPEN_FOLDER(out_dir)
+    return {"path": str(out), "file": out.name}
+
+
+@api("POST", "/api/import-modpack")
+def post_import_modpack(query, body):
+    import base64
+    import binascii
+    import mrpack
+    try:
+        data = base64.b64decode(str(body.get("mrpack_b64", "")), validate=True)
+    except (binascii.Error, ValueError):
+        return 400, {"error": "That isn't a valid Modrinth modpack file"}
+
+    def work(progress):
+        pack = mrpack.install_mrpack_bytes(packs_api.GAME_DIR, data, progress=progress)
+        packs_api.select(pack["folder"])
+    return _background("Importing the modpack…", work)
+
+
 @api("POST", "/api/task/dismiss")
 def post_task_dismiss(query, body):
     tasks.dismiss()

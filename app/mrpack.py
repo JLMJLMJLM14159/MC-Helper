@@ -79,6 +79,15 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
     if expected and hashlib.sha1(data).hexdigest() != expected:
         raise mods.ModError("The modpack file was corrupted (hash mismatch)")
     try:
+        title = mods._api("GET", f"/project/{project_id}").get("title")
+    except mods.ModError:
+        title = None
+    return install_mrpack_bytes(game_dir, data, title=title, progress=progress)
+
+
+def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = None, progress=None) -> dict:
+    """Install a .mrpack file's contents as a new pack (also used for 'Import .mrpack')."""
+    try:
         z = zipfile.ZipFile(io.BytesIO(data))
         index = json.loads(z.read("modrinth.index.json"))
     except (zipfile.BadZipFile, KeyError, ValueError):
@@ -107,11 +116,7 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
     if any(size > MAX_FILE_BYTES for size in sizes) or sum(sizes) > MAX_TOTAL_BYTES:
         raise mods.ModError("This modpack is too large to install")
 
-    try:
-        title = mods._api("GET", f"/project/{project_id}").get("title") or index.get("name") or "Modpack"
-    except mods.ModError:
-        title = index.get("name") or "Modpack"
-    name = packs._check_name(title)
+    name = packs._check_name(title or index.get("name") or "Modpack")
     # Build the pack in a hidden folder; it only appears (renamed, with pack.json)
     # once everything is in place.
     root = game_dir / "packs"
@@ -149,3 +154,53 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
         shutil.rmtree(pack_dir, ignore_errors=True)  # brand-new folder, never held user data
         raise
     return packs.get_pack(game_dir, folder)
+
+
+# ---------------------------------------------------------------------------
+# Export a pack as .mrpack
+# ---------------------------------------------------------------------------
+
+EXPORT_FOLDERS = ("mods", "resourcepacks", "shaderpacks", "config")
+LOADER_KEYS = {v: k for k, v in LOADER_DEPS.items()}
+
+
+def export_pack(game_dir: Path, folder: str) -> bytes:
+    """Files Modrinth knows go in the index (downloaded on import); everything else in the
+    chosen folders goes in overrides/. Disabled mods, worlds and personal settings are left out."""
+    pack_dir = packs.pack_dir(game_dir, folder)
+    pack = packs.get_pack(game_dir, folder)
+    candidates = []
+    for sub in EXPORT_FOLDERS:
+        base = pack_dir / sub
+        if base.is_dir():
+            for p in sorted(base.rglob("*")):
+                if p.is_file() and not p.name.endswith(".disabled") and not p.name.endswith(".part"):
+                    candidates.append(p)
+    hashes = {}
+    for p in candidates:
+        if p.parent.name in ("mods", "resourcepacks", "shaderpacks") and p.parent.parent == pack_dir:
+            hashes[mods._sha1_file(p)] = p
+    known = mods._lookup(list(hashes)) if hashes else {}
+    files, overrides = [], []
+    for p in candidates:
+        rel = p.relative_to(pack_dir).as_posix()
+        h = next((h for h, q in hashes.items() if q == p), None)
+        v = known.get(h) if h else None
+        f = next((f for f in (v or {}).get("files", []) if (f.get("hashes") or {}).get("sha1") == h), None)
+        if f:
+            content = p.read_bytes()
+            files.append({"path": rel, "hashes": {"sha1": h, "sha512": hashlib.sha512(content).hexdigest()},
+                          "downloads": [f["url"]], "fileSize": len(content)})
+        else:
+            overrides.append((rel, p))
+    deps = {"minecraft": pack["mc_version"]}
+    if pack["loader"] in LOADER_KEYS:
+        deps[LOADER_KEYS[pack["loader"]]] = pack["loader_version"]
+    index = {"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0", "name": pack["name"],
+             "summary": (pack.get("notes") or "")[:200], "files": files, "dependencies": deps}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("modrinth.index.json", json.dumps(index, indent=2))
+        for rel, p in overrides:
+            z.write(p, f"overrides/{rel}")
+    return buf.getvalue()

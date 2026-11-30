@@ -191,3 +191,65 @@ class FinalReviewMrpackTests(unittest.TestCase):
         finally:
             mrpack.MAX_FILE_BYTES, mrpack.MAX_TOTAL_BYTES = old
         self.assertEqual(packs.list_packs(self.g), [])
+
+
+class ExportImportTests(unittest.TestCase):
+    def setUp(self):
+        self.g = Path(tempfile.mkdtemp())
+        self.mr = FakeModrinth()
+        mods.SUBMIT = self.mr
+        self.mr.add("sodium", "Sodium", "so-1", "sodium-1.jar", b"SO1")
+        p = packs.create_pack(self.g, "My Pack", "1.21.1", "fabric", "0.16.9")
+        self.folder = p["folder"]
+        d = self.g / "packs" / self.folder
+        (d / "mods" / "sodium-1.jar").write_bytes(b"SO1")
+        (d / "mods" / "handmade.jar").write_bytes(b"HM")
+        (d / "mods" / "off.jar.disabled").write_bytes(b"OFF")
+        (d / "config").mkdir()
+        (d / "config" / "sodium.json").write_text('{"x": 1}')
+        (d / "saves" / "W").mkdir(parents=True)
+        (d / "options.txt").write_text("fov:90")
+
+    def test_export_index_and_overrides(self):
+        data = mrpack.export_pack(self.g, self.folder)
+        z = zipfile.ZipFile(io.BytesIO(data))
+        index = json.loads(z.read("modrinth.index.json"))
+        self.assertEqual((index["name"], index["game"], index["dependencies"]),
+                         ("My Pack", "minecraft", {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        self.assertEqual([(f["path"], f["downloads"][0]) for f in index["files"]],
+                         [("mods/sodium-1.jar", "https://cdn.modrinth.com/sodium-1.jar")])
+        f = index["files"][0]
+        self.assertEqual((f["hashes"]["sha1"], f["hashes"]["sha512"], f["fileSize"]),
+                         (sha1(b"SO1"), hashlib.sha512(b"SO1").hexdigest(), 3))
+        names = set(z.namelist())
+        self.assertIn("overrides/mods/handmade.jar", names)
+        self.assertIn("overrides/config/sodium.json", names)
+        for left_out in ("overrides/mods/off.jar.disabled", "overrides/options.txt", "overrides/saves/W", "overrides/pack.json"):
+            self.assertFalse(any(n.startswith(left_out) for n in names), left_out)
+
+    def test_round_trip_import(self):
+        data = mrpack.export_pack(self.g, self.folder)
+        pack = mrpack.install_mrpack_bytes(self.g, data)
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual((pack["name"], pack["loader"], pack["loader_version"]), ("My Pack", "fabric", "0.16.9"))
+        self.assertEqual(sorted(p.name for p in (d / "mods").iterdir()), ["handmade.jar", "sodium-1.jar"])
+        self.assertEqual((d / "config" / "sodium.json").read_text(), '{"x": 1}')
+
+    def test_import_route_and_export_route(self):
+        import base64, server, mods_api, packs_api, tasks
+        packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"
+        packs_api.select(self.folder)
+        mods_api.RUN = lambda fn: fn()
+        opened = []
+        mods_api.OPEN_FOLDER = lambda p: opened.append(p)
+        tasks.finish()
+        status, body = server.API[("POST", "/api/export-modpack")]({}, {})
+        self.assertEqual(status, 200)
+        out = self.g.parent / body["file"] if False else Path(body["path"])
+        self.assertTrue(out.is_file() and out.suffix == ".mrpack")
+        self.assertEqual(opened, [out.parent])
+        status, body = server.API[("POST", "/api/import-modpack")]({}, {"mrpack_b64": base64.b64encode(out.read_bytes()).decode()})
+        self.assertEqual((status, tasks.snapshot()["error"]), (200, None))
+        self.assertEqual(len(packs.list_packs(self.g)), 2)
+        self.assertEqual(server.API[("POST", "/api/import-modpack")]({}, {"mrpack_b64": "bm90IGEgemlw"})[0], 200)
+        self.assertIn("valid", tasks.snapshot()["error"])
