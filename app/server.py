@@ -228,6 +228,7 @@ def main() -> None:
     import game  # noqa: F401  registers API routes
     import mods_api  # noqa: F401  registers API routes
     import details_api  # noqa: F401  registers API routes
+    import worlds_api  # noqa: F401  registers API routes
     try:
         migrated = packs.migrate_legacy(config.GAME_DIR)
     except OSError as e:
