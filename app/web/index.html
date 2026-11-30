@@ -1,2 +1,290 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>MC Helper</title></head><body><p>MC Helper</p></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MC Helper</title>
+<style>
+  :root {
+    --bg: #f4f5f2; --card: #ffffff; --text: #1d211c; --muted: #5d665a; --line: #d9ddd5;
+    --accent: #3f8f3a; --accent-text: #ffffff; --warn-bg: #fff4d6; --warn-text: #6b4b00;
+    --err-bg: #fde3e1; --err-text: #8a1f17; --ok: #2f7a2b; --up: #9a6400;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151815; --card: #1f231f; --text: #e8ece6; --muted: #9aa596; --line: #343a33;
+      --accent: #5cb356; --accent-text: #0c1a0b; --warn-bg: #3a3014; --warn-text: #f3d68a;
+      --err-bg: #3d1a17; --err-text: #ffb4ab; --ok: #7fd17a; --up: #f0b44c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  h1 small { font-weight: 500; color: var(--muted); font-size: 15px; margin-left: 6px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .banner { border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+  .banner.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .banner.err { background: var(--err-bg); color: var(--err-text); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input[type=text], input[type=email] { flex: 1 1 220px; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+  .muted { color: var(--muted); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li.mod { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  li.mod:first-child { border-top: 0; }
+  li.mod img, li.mod .ph { width: 32px; height: 32px; border-radius: 6px; flex: none; background: var(--line); object-fit: cover; }
+  .grow { flex: 1; min-width: 0; }
+  .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 13px; white-space: nowrap; }
+  .badge.ok { color: var(--ok); } .badge.up { color: var(--up); font-weight: 600; }
+  .play { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+  .play button { font-size: 18px; padding: 12px 44px; }
+  .bar { width: 100%; max-width: 420px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>MC Helper <small id="version">Minecraft 1.21.1 · Fabric</small></h1>
+    <div id="account" class="row"></div>
+  </header>
+
+  <div id="no-ext" class="banner warn" hidden>
+    <b>Firefox helper extension not connected.</b> Load the MC Helper extension in Firefox
+    (about:debugging → This Firefox → Load Temporary Add-on) and keep Firefox open.
+  </div>
+  <div id="error" class="banner err" hidden></div>
+
+  <section id="signin" class="card" hidden>
+    <h2>Sign in</h2>
+    <div class="row">
+      <input id="email" type="email" placeholder="Microsoft account email" autocomplete="email">
+      <button id="signin-btn" class="primary">Sign in</button>
+    </div>
+    <div id="paste" hidden>
+      <p class="muted">Finish signing in in the Microsoft tab. If this page doesn't update by itself afterwards,
+        copy the full address of the page you end up on and paste it here:</p>
+      <div class="row">
+        <input id="paste-input" type="text" placeholder="Paste the address here">
+        <button id="paste-btn">Done</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card play">
+    <button id="play" class="primary">▶ Play</button>
+    <div id="status" class="muted"></div>
+    <div id="bar" class="bar" hidden><div></div></div>
+    <div id="pct" class="muted" hidden></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+      <h2 style="margin: 0;">Mods</h2>
+      <button id="update-all" hidden>Update all</button>
+    </div>
+    <ul id="mods"></ul>
+    <p id="mods-note" class="muted"></p>
+  </section>
+
+  <section class="card">
+    <h2>Add mods</h2>
+    <div class="row">
+      <input id="q" type="text" placeholder="Search Modrinth (Fabric, 1.21.1)…">
+      <button id="search-btn">Search</button>
+    </div>
+    <ul id="results" style="margin-top: 10px;"></ul>
+    <p id="results-note" class="muted"></p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = {};
+let modsLoadedWhileConnected = false;
+let showSignin = false;
+
+async function call(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: { 'X-MC-Helper': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) n.append(c);
+  return n;
+}
+
+function icon(url) {
+  return url ? el('img', { src: url, alt: '', loading: 'lazy' }) : el('div', { class: 'ph' });
+}
+
+// ---------- state ----------
+function render() {
+  $('version').textContent = `Minecraft ${state.mc_version || '1.21.1'} · Fabric`;
+  $('no-ext').hidden = !!state.extension_connected;
+  $('error').hidden = !state.error;
+  $('error').textContent = state.error || '';
+
+  const acc = $('account');
+  acc.replaceChildren();
+  if (state.account) {
+    acc.append(el('span', {}, 'Signed in: ', el('b', {}, state.account.username)), ' ',
+      el('button', { class: 'link', onclick: () => { showSignin = true; render(); } }, 'Sign in again'));
+  }
+  $('signin').hidden = !(showSignin || !state.account);
+  $('paste').hidden = !state.signing_in;
+  if (state.account && !state.signing_in && showSignin && state.status && state.status.startsWith('Signed in')) showSignin = false;
+
+  $('play').disabled = !!state.busy || !state.account || !state.extension_connected;
+  $('status').textContent = state.status || (state.account ? '' : 'Sign in to play.');
+  const p = state.progress;
+  $('bar').hidden = p == null;
+  $('pct').hidden = p == null;
+  if (p != null) {
+    $('bar').firstElementChild.style.width = `${Math.round(p * 100)}%`;
+    $('pct').textContent = `${Math.round(p * 100)}%`;
+  }
+}
+
+async function poll() {
+  try {
+    state = await call('GET', '/api/state');
+  } catch (e) {
+    state = { ...state, extension_connected: false, error: 'MC Helper program is not running — start it with start.bat' };
+  }
+  render();
+  if (state.extension_connected && !modsLoadedWhileConnected) {
+    modsLoadedWhileConnected = true;
+    loadMods();
+  }
+}
+
+// ---------- sign in ----------
+$('signin-btn').addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  const tab = window.open('about:blank', '_blank');  // open now, while the click still counts
+  try {
+    const { auth_url } = await call('POST', '/api/login', { email });
+    if (tab) tab.location.href = auth_url; else window.open(auth_url, '_blank');
+    poll();
+  } catch (e) {
+    if (tab) tab.close();
+    state.error = e.message; render();
+  }
+});
+$('paste-btn').addEventListener('click', async () => {
+  await call('POST', '/api/login/complete', { pasted: $('paste-input').value });
+  $('paste-input').value = '';
+  poll();
+});
+
+// ---------- play ----------
+$('play').addEventListener('click', async () => {
+  $('play').disabled = true;
+  try { await call('POST', '/api/play'); } catch (e) { state.error = e.message; render(); }
+  poll();
+});
+
+// ---------- mods ----------
+async function loadMods() {
+  $('mods-note').textContent = 'Checking mods with Modrinth…';
+  try {
+    const { mods } = await call('GET', '/api/mods');
+    const list = $('mods');
+    list.replaceChildren();
+    for (const m of mods) {
+      const badge = m.update
+        ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
+        : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
+      list.append(el('li', { class: 'mod' }, icon(m.icon_url),
+        el('div', { class: 'grow' }, el('div', { class: 'title' }, m.title), el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'))),
+        badge,
+        el('button', { onclick: () => modAction('POST', '/api/remove', { file: m.file }, `Removed ${m.title}`) }, 'Remove')));
+    }
+    $('update-all').hidden = !mods.some((m) => m.update);
+    $('mods-note').textContent = mods.length ? '' : 'No mods yet — search below to add some.';
+  } catch (e) {
+    $('mods-note').textContent = `Couldn't check mods: ${e.message}`;
+  }
+}
+
+async function modAction(method, path, body, done) {
+  $('mods-note').textContent = 'Working…';
+  try {
+    await call(method, path, body);
+    $('mods-note').textContent = done;
+  } catch (e) {
+    $('mods-note').textContent = '';
+    state.error = e.message; render();
+  }
+  await loadMods();
+}
+
+$('update-all').addEventListener('click', async () => {
+  $('update-all').disabled = true;
+  await modAction('POST', '/api/update-all', {}, 'Updated');
+  $('update-all').disabled = false;
+});
+
+async function search() {
+  const q = $('q').value.trim();
+  if (!q) return;
+  $('results-note').textContent = 'Searching…';
+  try {
+    const { results } = await call('GET', '/api/search?q=' + encodeURIComponent(q));
+    const list = $('results');
+    list.replaceChildren();
+    for (const r of results) {
+      const btn = el('button', {}, r.installed ? 'Installed' : 'Install');
+      if (r.installed) btn.disabled = true;
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.textContent = 'Installing…';
+        try {
+          const { added } = await call('POST', '/api/install', { project_id: r.project_id });
+          btn.textContent = 'Installed';
+          $('results-note').textContent = added.length ? `Added ${added.join(', ')}` : 'Already installed';
+        } catch (e) {
+          btn.disabled = false; btn.textContent = 'Install';
+          state.error = e.message; render();
+        }
+        loadMods();
+      });
+      list.append(el('li', { class: 'mod' }, icon(r.icon_url),
+        el('div', { class: 'grow' }, el('div', { class: 'title' }, r.title), el('div', { class: 'sub' }, r.description)), btn));
+    }
+    $('results-note').textContent = results.length ? '' : 'Nothing found for Fabric 1.21.1.';
+  } catch (e) {
+    $('results-note').textContent = `Search failed: ${e.message}`;
+  }
+}
+$('search-btn').addEventListener('click', search);
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>
