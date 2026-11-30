@@ -255,3 +255,12 @@ class LoaderProgressTests(GameTestBase):
         w.handle(ForgeProcessorProgressEvent(3, 8, "patch_binary"))
         self.assertEqual(game.STATE["status"], "Setting up NeoForge — step 3 of 8")
         self.assertAlmostEqual(game.STATE["progress"], 3 / 8)
+
+
+class ByteGameTests(GameTestBase):
+    def test_download_start_sets_game_meter_and_state_shows_bytes(self):
+        from portablemc.standard import DownloadStartEvent
+        game._Progress("Fabric").handle(DownloadStartEvent(8, 4000, 1_000_000_000))
+        relay.GAME_METER.update("j", 250_000_000)
+        state = game._state()
+        self.assertEqual((state["bytes"]["done"], state["bytes"]["total"]), (250_000_000, 1_000_000_000))

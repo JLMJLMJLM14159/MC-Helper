@@ -27,6 +27,55 @@ class RelayError(Exception):
     pass
 
 
+class Meter:
+    """Live byte counter for one progress bar: finished bytes + bytes still arriving."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.begin(0)
+
+    def begin(self, total: int) -> None:
+        with self._lock:
+            self.total = max(int(total or 0), 0)
+            self.done = 0
+            self.inflight: Dict[str, int] = {}
+            self._samples = [(time.time(), 0)]
+
+    def expect(self, more: int) -> None:
+        with self._lock:
+            self.total += max(int(more or 0), 0)
+
+    def _sample(self) -> None:
+        now = time.time()
+        current = self.done + sum(self.inflight.values())
+        self._samples.append((now, current))
+        while len(self._samples) > 2 and now - self._samples[0][0] > 3.0:
+            self._samples.pop(0)
+
+    def update(self, job_id: str, received: int) -> None:
+        with self._lock:
+            self.inflight[job_id] = int(received)
+            self._sample()
+
+    def finish(self, job_id: str, size: int) -> None:
+        with self._lock:
+            self.inflight.pop(job_id, None)
+            self.done += int(size)
+            self._sample()
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            current = self.done + sum(self.inflight.values())
+            (t0, b0) = self._samples[0]
+            dt = time.time() - t0
+            speed = (current - b0) / dt if dt > 0.2 else 0.0
+            return {"done": current, "total": max(self.total, current) if self.total else 0, "speed": speed}
+
+
+GAME_METER = Meter()      # Play: game files, libraries, Java
+CONTENT_METER = Meter()   # mods, resource packs, shaders, data packs, modpacks
+
+
 class Relay:
     """A job queue between the local program (submit) and the extension (next_job/complete)."""
 
@@ -44,7 +93,7 @@ class Relay:
         return time.time() - self.last_seen < self.connected_window
 
     def submit(self, method: str, url: str, headers: dict, body: Optional[bytes],
-               timeout: float = 120.0) -> Tuple[int, dict, bytes]:
+               timeout: float = 120.0, meter: Optional["Meter"] = None) -> Tuple[int, dict, bytes]:
         """Queue a request for the extension and wait for its answer.
 
         Fails at once if the extension isn't connected, and as soon as it goes silent.
@@ -53,7 +102,7 @@ class Relay:
         if not self.connected():
             raise RelayError(NOT_CONNECTED_MSG)
         job_id = uuid.uuid4().hex
-        slot = {"event": threading.Event(), "result": None, "picked": None}
+        slot = {"event": threading.Event(), "result": None, "picked": None, "meter": meter}
         with self._lock:
             self._pending[job_id] = slot
         self._jobs.put({
@@ -75,6 +124,8 @@ class Relay:
                 self._pending.pop(job_id, None)
             raise error
         result = slot["result"]
+        if meter is not None:
+            meter.finish(job_id, len(result[2]) if not isinstance(result, RelayError) else 0)
         if isinstance(result, RelayError):
             raise result
         return result
@@ -98,6 +149,16 @@ class Relay:
             return None
         finally:
             self.last_seen = time.time()
+
+    def progress(self, job_id: str, received: int) -> None:
+        """The extension reports bytes received so far for a job still downloading."""
+        self.heartbeat()
+        with self._lock:
+            slot = self._pending.get(job_id)
+            if slot is not None:
+                slot["picked"] = time.time()  # still moving: restart the stall timer
+        if slot is not None and slot["meter"] is not None:
+            slot["meter"].update(job_id, received)
 
     def _resolve(self, job_id: str, result) -> bool:
         self.heartbeat()
@@ -163,7 +224,8 @@ def _fetch_entry(thread_id: int, entry):
         return DownloadResultError(thread_id, entry, code, origin)
 
     try:
-        status, _headers, body = RELAY.submit("GET", entry.url, {}, None, timeout=download_timeout(entry.size))
+        status, _headers, body = RELAY.submit("GET", entry.url, {}, None, timeout=download_timeout(entry.size),
+                                              meter=GAME_METER)
     except RelayError as e:
         return error(DownloadResultError.CONNECTION, e)
     if status == 404:

@@ -19,7 +19,7 @@ def sha1(b):
 def version(vid, pid, filename, content, deps=(), loaders=("fabric",), game_versions=("1.21.1",)):
     return {"id": vid, "project_id": pid, "version_number": vid,
             "loaders": list(loaders), "game_versions": list(game_versions),
-            "files": [{"url": f"https://cdn.modrinth.com/{filename}", "filename": filename,
+            "files": [{"url": f"https://cdn.modrinth.com/{filename}", "filename": filename, "size": len(content),
                        "primary": True, "hashes": {"sha1": sha1(content)}}],
             "dependencies": [{"project_id": d, "dependency_type": "required"} for d in deps]}
 
@@ -52,7 +52,13 @@ class FakeModrinth:
                     return v
         return None
 
-    def __call__(self, method, url, headers, body, timeout=120):
+    def __call__(self, method, url, headers, body, timeout=120, meter=None):
+        res = self._answer(method, url, headers, body)
+        if meter is not None:
+            meter.finish(url, len(res[2]))
+        return res
+
+    def _answer(self, method, url, headers, body):
         self.calls.append((method, url))
         parts = urlsplit(url)
         q = {k: v[0] for k, v in parse_qs(parts.query).items()}
@@ -421,3 +427,12 @@ class FinalReviewApiTests(ModsApiTests):
             self.tasks.finish()
         self.assertEqual(status, 400)
         self.assertIn("download", body["error"])
+
+
+class ByteProgressTests(ModsApiTests):
+    def test_content_task_reports_bytes(self):
+        self.select_new()
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium"})
+        b = self.tasks.snapshot()["bytes"]
+        self.assertEqual(b["done"], 3)  # b"SO1"
+        self.assertEqual(b["total"], 3)

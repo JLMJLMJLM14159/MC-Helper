@@ -22,8 +22,20 @@ class ModError(Exception):
     pass
 
 
-def _submit(method, url, headers, body, timeout=120):
-    return (SUBMIT or relay.RELAY.submit)(method, url, headers, body, timeout=timeout)
+def _submit(method, url, headers, body, timeout=120, meter=None):
+    return (SUBMIT or relay.RELAY.submit)(method, url, headers, body, timeout=timeout, meter=meter)
+
+
+def _fetch_file(file: dict) -> bytes:
+    """Download one file through the relay, counted on the content progress bar."""
+    relay.CONTENT_METER.expect(file.get("size") or 0)
+    try:
+        status, _, data = _submit("GET", file["url"], {}, None, timeout=600, meter=relay.CONTENT_METER)
+    except relay.RelayError as e:
+        raise ModError(str(e))
+    if status != 200:
+        raise ModError(f"Download failed (HTTP {status}): {file.get('filename') or file['url']}")
+    return data
 
 
 def _api(method: str, path: str, params: Optional[dict] = None, body=None):
@@ -72,12 +84,7 @@ def _download(file: dict, mods_dir: Path) -> str:
     name = file.get("filename", "")
     if not _safe_name(name):
         raise ModError(f"Refusing unsafe file name from Modrinth: {name!r}")
-    try:
-        status, _, data = _submit("GET", file["url"], {}, None, timeout=600)
-    except relay.RelayError as e:
-        raise ModError(str(e))
-    if status != 200:
-        raise ModError(f"Download failed (HTTP {status}): {name}")
+    data = _fetch_file(file)
     expected = (file.get("hashes") or {}).get("sha1")
     if expected and hashlib.sha1(data).hexdigest() != expected:
         raise ModError(f"Download was corrupted (hash mismatch): {name}")
@@ -125,7 +132,7 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
             if new and new["id"] != v["id"]:
                 f = _primary_file(new)
                 entry["update"] = {"version_id": new["id"], "version_number": new.get("version_number"),
-                                   "file_url": f["url"], "filename": f["filename"],
+                                   "file_url": f["url"], "filename": f["filename"], "size": f.get("size"),
                                    "sha1": (f.get("hashes") or {}).get("sha1")}
         out.append(entry)
     out.sort(key=lambda m: m["title"].lower())
@@ -185,7 +192,7 @@ def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None) -
     pending = [m for m in list_mods(mods_dir, mc_version=mc_version, loader=loader) if m["update"]]
     for m in pending:
         up = m["update"]
-        new_name = _download({"url": up["file_url"], "filename": up["filename"],
+        new_name = _download({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),
                               "hashes": {"sha1": up["sha1"]} if up["sha1"] else {}}, mods_dir)
         if new_name != m["file"]:
             (mods_dir / m["file"]).unlink(missing_ok=True)
@@ -251,12 +258,7 @@ def _download_any(file: dict, folder: Path, exts) -> str:
     if not (name and name == os.path.basename(name) and "/" not in name and "\\" not in name
             and name not in (".", "..") and os.path.splitext(name)[1].lower() in exts):
         raise ModError(f"Refusing unsafe file name from Modrinth: {name!r}")
-    try:
-        status, _, data = _submit("GET", file["url"], {}, None, timeout=600)
-    except relay.RelayError as e:
-        raise ModError(str(e))
-    if status != 200:
-        raise ModError(f"Download failed (HTTP {status}): {name}")
+    data = _fetch_file(file)
     expected = (file.get("hashes") or {}).get("sha1")
     if expected and hashlib.sha1(data).hexdigest() != expected:
         raise ModError(f"Download was corrupted (hash mismatch): {name}")
@@ -317,7 +319,7 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
             if new and new["id"] != v["id"]:
                 f = _primary_file(new)
                 entry["update"] = {"version_id": new["id"], "version_number": new.get("version_number"),
-                                   "file_url": f["url"], "filename": f["filename"],
+                                   "file_url": f["url"], "filename": f["filename"], "size": f.get("size"),
                                    "sha1": (f.get("hashes") or {}).get("sha1")}
         out.append(entry)
     out.sort(key=lambda m: m["title"].lower())
@@ -405,7 +407,7 @@ def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: st
     pending = [m for m in list_installed(pack_dir, kind=kind, mc_version=mc_version, loader=loader) if m["update"]]
     for i, m in enumerate(pending, start=1):
         up = m["update"]
-        new = _download_any({"url": up["file_url"], "filename": up["filename"],
+        new = _download_any({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),
                              "hashes": {"sha1": up["sha1"]} if up["sha1"] else {}}, folder, KIND_EXTS[kind])
         if new != m["file"]:
             (folder / m["file"]).unlink(missing_ok=True)

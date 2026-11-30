@@ -119,7 +119,7 @@ const tests = {
     await withPage(state({ busy: true, status: 'Downloading 4000 files through Firefox…', progress: 0.42 }), async (page) => {
       await page.getByText('Downloading 4000 files').waitFor({ timeout: 3000 });
       assert.ok(await page.getByRole('button', { name: /Play/ }).isDisabled());
-      await page.getByText('42%').waitFor({ timeout: 3000 });
+      await page.getByText('42.0%').waitFor({ timeout: 3000 });
     });
   },
   async 'sign in opens microsoft page in a new tab'() {
@@ -307,6 +307,24 @@ const tests = {
       await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
       await page.waitForTimeout(300);
       assert.ok(posts.some((p) => p.path === '/api/task/dismiss'));
+    });
+  },
+  async 'play bar shows live megabytes, percent and speed'() {
+    await withPage(state({ busy: true, status: 'Downloading 4123 files through Firefox…', progress: 0.3,
+      bytes: { done: 327576371, total: 1095216660, speed: 4404019 } }), async (page) => {
+      await page.getByText('312.4 MB / 1.02 GB · 29.9% · 4.2 MB/s').waitFor({ timeout: 3000 });
+      const w = await page.locator('#bar > div').evaluate((e) => e.style.width);
+      assert.strictEqual(w, '29.91%');
+    });
+  },
+  async 'content bar shows megabytes too'() {
+    await withPage(state({ task: { seq: 1, active: true, label: 'Installed Sodium 0.6.0', done: 1, total: 2, error: null,
+      bytes: { done: 13002342, total: 42048000, speed: 3250585 } } }), async (page) => {
+      await page.getByText('Installed Sodium 0.6.0 (1 of 2) · 12.4 MB / 40.1 MB · 30.9% · 3.1 MB/s').waitFor({ timeout: 3000 });
+    });
+    await withPage(state({ task: { seq: 1, active: true, label: 'Getting the modpack…', done: 0, total: 1, error: null,
+      bytes: { done: 13002342, total: 0, speed: 0 } } }), async (page) => {
+      await page.getByText('Getting the modpack… (0 of 1) · 12.4 MB').waitFor({ timeout: 3000 });
     });
   },
   async 'errors are shown'() {

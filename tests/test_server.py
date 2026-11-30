@@ -137,3 +137,21 @@ class FinalReviewServerTests(ServerTests):
         _, headers, _ = self.req("GET", "/")
         self.assertEqual(headers.get("X-Frame-Options"), "DENY")
         self.assertIn("frame-ancestors 'none'", headers.get("Content-Security-Policy", ""))
+
+
+class ProgressRouteTests(ServerTests):
+    def test_progress_route_updates_meter(self):
+        self.relay.heartbeat()
+        m = relay.Meter()
+        m.begin(100)
+        result = {}
+        t = threading.Thread(target=lambda: result.update(r=self.relay.submit("GET", "https://x.test/p", {}, None, timeout=10, meter=m)))
+        t.start()
+        _, _, body = self.req("GET", "/relay/next", headers={"X-MC-Helper": "1"})
+        job = json.loads(body)
+        status, _, _ = self.req("POST", f"/relay/progress/{job['id']}", body=b"", headers={"X-MC-Helper": "1", "X-Relay-Received": "42"})
+        self.assertEqual(status, 204)
+        self.assertEqual(m.snapshot()["done"], 42)
+        self.req("POST", f"/relay/result/{job['id']}", body=b"x" * 60, headers={"X-MC-Helper": "1", "X-Relay-Status": "200"})
+        t.join(5)
+        self.assertEqual(m.snapshot()["done"], 60)

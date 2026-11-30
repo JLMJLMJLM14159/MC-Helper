@@ -161,6 +161,7 @@ class _Progress(Watcher):
             _set(status=f"Preparing Minecraft {event.version}…")
         elif isinstance(event, DownloadStartEvent):
             self.total = event.entries_count
+            relay.GAME_METER.begin(event.size)
             _set(status=f"Downloading {self.total} files through Firefox…", progress=0.0)
         elif isinstance(event, DownloadProgressEvent):
             if self.total and event.done:
@@ -241,6 +242,7 @@ def _state() -> dict:
     except Exception:
         s["account"] = None
     s["signing_in"] = LOGIN.pending is not None
+    s["bytes"] = relay.GAME_METER.snapshot()
     return s
 
 

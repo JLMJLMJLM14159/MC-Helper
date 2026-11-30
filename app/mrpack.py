@@ -45,11 +45,11 @@ def _target(pack_dir: Path, rel: str) -> Path:
     return pack_dir.joinpath(*p.parts)
 
 
-def _get(url: str) -> bytes:
+def _get(url: str, meter=None) -> bytes:
     if urlsplit(url).hostname not in ALLOWED_HOSTS:
         raise mods.ModError(f"This modpack downloads from a site MC Helper doesn't allow: {urlsplit(url).hostname}")
     try:
-        status, _, data = mods._submit("GET", url, {}, None, timeout=600)
+        status, _, data = mods._submit("GET", url, {}, None, timeout=600, meter=meter)
     except mods.relay.RelayError as e:
         raise mods.ModError(str(e))
     if status != 200:
@@ -118,13 +118,14 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
     root.mkdir(parents=True, exist_ok=True)
     pack_dir = root / f".installing-{uuid.uuid4().hex[:8]}"
     pack_dir.mkdir()
+    mods.relay.CONTENT_METER.expect(sum(int(f.get("fileSize") or 0) for f in files))
     try:
         for i, f in enumerate(files, start=1):
             dest = _target(pack_dir, f["path"])
             urls = f.get("downloads") or []
             if not urls:
                 raise mods.ModError(f"No download for {f['path']}")
-            content = _get(urls[0])
+            content = _get(urls[0], meter=mods.relay.CONTENT_METER)
             want = (f.get("hashes") or {}).get("sha1")
             if want and hashlib.sha1(content).hexdigest() != want:
                 raise mods.ModError(f"Download was corrupted (hash mismatch): {f['path']}")

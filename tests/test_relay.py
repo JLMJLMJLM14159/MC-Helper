@@ -182,3 +182,49 @@ class FinalReviewRelayTests(unittest.TestCase):
     def test_download_timeout_scales_with_size(self):
         self.assertEqual(relay.download_timeout(None), relay.DOWNLOAD_TIMEOUT)
         self.assertGreater(relay.download_timeout(200 * 1024 * 1024), relay.DOWNLOAD_TIMEOUT)
+
+
+class MeterTests(unittest.TestCase):
+
+    def test_meter_counts_finished_and_inflight_bytes(self):
+        m = relay.Meter()
+        m.begin(100)
+        m.update("j1", 30)
+        s = m.snapshot()
+        self.assertEqual((s["done"], s["total"]), (30, 100))
+        m.finish("j1", 50)
+        m.expect(20)
+        s = m.snapshot()
+        self.assertEqual((s["done"], s["total"]), (50, 120))
+        self.assertGreaterEqual(s["speed"], 0)
+        m.begin(0)
+        self.assertEqual(m.snapshot()["done"], 0)
+
+    def test_submit_with_meter_gets_progress_and_completion(self):
+        r = relay.Relay()
+        r.heartbeat()
+        m = relay.Meter()
+        m.begin(10)
+        import threading
+        out = {}
+
+        def worker():
+            job = r.next_job(2)
+            r.progress(job["id"], 4)
+            out["mid"] = m.snapshot()["done"]
+            r.complete(job["id"], 200, {}, b"0123456789")
+
+        threading.Thread(target=worker).start()
+        r.submit("GET", "https://x.test/f", {}, None, timeout=5, meter=m)
+        self.assertEqual(out["mid"], 4)
+        self.assertEqual(m.snapshot()["done"], 10)
+        r.progress("unknown-job", 5)  # ignored
+
+    def test_download_uses_game_meter(self):
+        relay.GAME_METER.begin(9)
+        tmp = Path(tempfile.mkdtemp())
+        dl = DownloadList()
+        dl.add(DownloadEntry("https://x.test/m.jar", tmp / "m.jar", size=9))
+        with FakeWorker({"https://x.test/m.jar": (200, b"123456789")}):
+            list(dl.download(2))
+        self.assertEqual(relay.GAME_METER.snapshot()["done"], 9)

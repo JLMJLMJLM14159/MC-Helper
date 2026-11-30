@@ -238,11 +238,14 @@ function render() {
   $('play').disabled = !!state.busy || !state.account || !state.extension_connected || !pack;
   $('status').textContent = state.status || (state.account ? '' : 'Sign in to play.');
   const p = state.progress;
+  const b = state.bytes;
+  const byBytes = p != null && b && b.total > 0 && b.done > 0;
   $('bar').hidden = p == null;
   $('pct').hidden = p == null;
   if (p != null) {
-    $('bar').firstElementChild.style.width = `${Math.round(p * 100)}%`;
-    $('pct').textContent = `${Math.round(p * 100)}%`;
+    const frac = byBytes ? b.done / b.total : p;
+    $('bar').firstElementChild.style.width = `${(Math.min(frac, 1) * 100).toFixed(2)}%`;
+    $('pct').textContent = byBytes ? fmtTransfer(b) : `${(p * 100).toFixed(1)}%`;
   }
 }
 
@@ -393,6 +396,20 @@ let page = 1;
 let query = '';
 let handledTaskSeq = null;  // last finished task the page has reacted to
 
+function fmtBytes(n) {
+  if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}
+// "312.4 MB / 1.02 GB · 29.9% · 4.2 MB/s" (parts left out when unknown)
+function fmtTransfer(b) {
+  if (!b || !b.done) return '';
+  const parts = [b.total ? `${fmtBytes(b.done)} / ${fmtBytes(b.total)}` : fmtBytes(b.done)];
+  if (b.total) parts.push(`${((b.done / b.total) * 100).toFixed(1)}%`);
+  if (b.speed > 0) parts.push(`${fmtBytes(b.speed)}/s`);
+  return parts.join(' · ');
+}
 const fmtCount = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
 function selectTab(k) {
@@ -538,8 +555,11 @@ function renderTask() {
   const t = state.task || {};
   $('task').hidden = !t.active;
   if (t.active) {
-    $('task-label').textContent = `${t.label} (${t.done} of ${t.total})`;
-    $('task').querySelector('.bar > div').style.width = `${Math.round((t.done / Math.max(t.total, 1)) * 100)}%`;
+    const tb = t.bytes;
+    const transfer = fmtTransfer(tb);
+    $('task-label').textContent = `${t.label} (${t.done} of ${t.total})` + (transfer ? ` · ${transfer}` : '');
+    const frac = tb && tb.total > 0 ? tb.done / tb.total : t.done / Math.max(t.total, 1);
+    $('task').querySelector('.bar > div').style.width = `${(Math.min(frac, 1) * 100).toFixed(2)}%`;
   }
   const nw = t.needs_world;
   if (!nw) $('world-picker').hidden = true;

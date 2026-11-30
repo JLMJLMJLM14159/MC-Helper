@@ -43,6 +43,8 @@ const SKIP_HEADERS = new Set([
 ]);
 
 const LOCAL = { 'X-MC-Helper': '1' };
+// How often to tell MC Helper how many bytes of a download have arrived.
+const PROGRESS_MS = typeof globalThis.MC_HELPER_PROGRESS_MS === 'number' ? globalThis.MC_HELPER_PROGRESS_MS : 500;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -55,6 +57,32 @@ function decodeBase64(b64) {
 
 async function report(path, body, headers = {}) {
   await fetch(SERVER + path, { method: 'POST', headers: { ...LOCAL, ...headers }, body, cache: 'no-store' });
+}
+
+// Read a response as it streams in, reporting bytes received so the progress bar moves
+// even in the middle of one large file.
+async function readWithProgress(res, jobId) {
+  if (!res.body || !res.body.getReader) return res.arrayBuffer();
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  let last = Date.now();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    if (Date.now() - last >= PROGRESS_MS) {
+      last = Date.now();
+      fetch(SERVER + '/relay/progress/' + jobId, {
+        method: 'POST', headers: { ...LOCAL, 'X-Relay-Received': String(received) }, cache: 'no-store',
+      }).catch(() => {});
+    }
+  }
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const c of chunks) { out.set(c, offset); offset += c.length; }
+  return out;
 }
 
 async function handle(job) {
@@ -75,7 +103,7 @@ async function handle(job) {
       redirect: 'follow',
       cache: 'no-store',
     });
-    const body = await res.arrayBuffer();
+    const body = await readWithProgress(res, job.id);
     const resHeaders = {};
     res.headers.forEach((v, k) => { resHeaders[k] = v; });
     await report('/relay/result/' + job.id, body, {

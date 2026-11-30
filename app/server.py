@@ -133,6 +133,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(413)
             return
+        if path.startswith("/relay/progress/"):
+            try:
+                received = int(self.headers.get("X-Relay-Received") or 0)
+            except ValueError:
+                received = 0
+            self.relay_obj.progress(path.rsplit("/", 1)[1], received)
+            self._send(204)
+            return
         if path == "/relay/ping":
             self.relay_obj.heartbeat()
             self._send(204)

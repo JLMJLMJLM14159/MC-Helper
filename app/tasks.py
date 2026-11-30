@@ -4,6 +4,8 @@ tasks that start and finish between two polls."""
 import threading
 from typing import Optional
 
+import relay
+
 _lock = threading.Lock()
 TASK = {"seq": 0, "active": False, "label": "", "done": 0, "total": 0, "error": None, "needs_world": None}
 
@@ -15,6 +17,7 @@ def start(label: str, total: int = 1) -> bool:
             return False
         TASK.update(seq=TASK["seq"] + 1, active=True, label=label, done=0, total=max(total, 1),
                     error=None, needs_world=None)
+        relay.CONTENT_METER.begin(0)
         return True
 
 
@@ -36,4 +39,6 @@ def dismiss() -> None:
 
 def snapshot() -> dict:
     with _lock:
-        return dict(TASK)
+        snap = dict(TASK)
+    snap["bytes"] = relay.CONTENT_METER.snapshot()
+    return snap

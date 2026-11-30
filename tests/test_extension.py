@@ -22,7 +22,11 @@ class ExtensionTests(unittest.TestCase):
         cls.srv = server.make_server(port=7878, relay_obj=cls.relay)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         env = dict(os.environ, NODE_USE_ENV_PROXY="1", NODE_NO_WARNINGS="1")
-        cls.node = subprocess.Popen(["node", str(BG)], env=env)
+        cls.progress_calls = []
+        orig = cls.relay.progress
+        cls.relay.progress = lambda job_id, received: (cls.progress_calls.append(received), orig(job_id, received))
+        # Report progress on every chunk in tests (the extension's default is every 500 ms).
+        cls.node = subprocess.Popen(["node", "-e", f"globalThis.MC_HELPER_PROGRESS_MS = 0; require({str(BG)!r})"], env=env)
         import time
         for _ in range(100):
             if cls.relay.connected():
@@ -41,9 +45,12 @@ class ExtensionTests(unittest.TestCase):
         self.assertIsInstance(json.loads(body), list)
 
     def test_binary_body_intact(self):
-        # Fabric loader jar: binary, starts with the zip magic.
+        # Fabric loader jar: binary, starts with the zip magic. Streamed with live progress.
         url = "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar"
-        status, _, body = self.relay.submit("GET", url, {}, None, timeout=120)
+        m = relay.Meter()
+        status, _, body = self.relay.submit("GET", url, {}, None, timeout=120, meter=m)
+        self.assertGreater(len(self.progress_calls), 1, "extension should report bytes while downloading")
+        self.assertEqual(m.snapshot()["done"], len(body))
         self.assertEqual(status, 200)
         self.assertEqual(body[:2], b"PK")
         self.assertGreater(len(body), 100_000)
@@ -70,7 +77,7 @@ class ExtensionTests(unittest.TestCase):
         for p in perms:
             self.assertNotRegex(p, r"://[^/]+:\d+/", "Firefox ignores match patterns with ports")
         src = BG.read_text()
-        self.assertEqual(manifest["version"], "0.5.0")
+        self.assertEqual(manifest["version"], "0.6.0")
         for host in ["login.live.com", "piston-data.mojang.com", "resources.download.minecraft.net",
                      "maven.fabricmc.net", "cdn.modrinth.com", "maven.neoforged.net",
                      "maven.minecraftforge.net", "files.minecraftforge.net", "repo1.maven.org",
