@@ -1,0 +1,49 @@
+"""Test helpers: put app/ on sys.path and provide a fake extension worker."""
+import sys
+import threading
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent / "app"
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+
+import relay  # noqa: E402
+
+relay.install_into_portablemc()
+
+
+class FakeWorker:
+    """Plays the Firefox extension: answers relay jobs from a routes dict.
+
+    routes: url -> (status, body_bytes) or url -> Exception message (str) to fail the job.
+    """
+
+    def __init__(self, routes, relay_obj=None):
+        self.routes = routes
+        self.relay = relay_obj or relay.RELAY
+        self.seen = []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(2)
+
+    def _run(self):
+        while not self._stop.is_set():
+            job = self.relay.next_job(0.1)
+            if job is None:
+                continue
+            self.seen.append(job)
+            route = self.routes.get(job["url"])
+            if route is None:
+                self.relay.complete(job["id"], 404, {}, b"not found")
+            elif isinstance(route, str):
+                self.relay.fail(job["id"], route)
+            else:
+                status, body = route
+                self.relay.complete(job["id"], status, {"content-type": "application/json"}, body)

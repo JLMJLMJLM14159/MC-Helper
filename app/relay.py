@@ -1,0 +1,185 @@
+"""Relay: every internet request is turned into a job that the Firefox extension
+performs (so it goes through the browser's VPN) and answers.
+
+`install_into_portablemc()` must run before `portablemc.auth`, `portablemc.standard`
+or `portablemc.fabric` are imported: they bind `http_request` at import time.
+"""
+import base64
+import hashlib
+import os
+import queue
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Dict, Optional, Tuple
+
+DOWNLOAD_THREADS = 8
+DOWNLOAD_TIMEOUT = 600.0
+CONNECTED_WINDOW = 30.0
+
+NOT_CONNECTED_MSG = ("Firefox helper extension not connected — open Firefox with the "
+                     "MC Helper extension loaded and keep it open")
+
+
+class RelayError(Exception):
+    pass
+
+
+class Relay:
+    """A job queue between the local program (submit) and the extension (next_job/complete)."""
+
+    def __init__(self) -> None:
+        self._jobs: "queue.Queue[dict]" = queue.Queue()
+        self._pending: Dict[str, dict] = {}
+        self._lock = threading.Lock()
+        self.last_seen = 0.0
+
+    def connected(self) -> bool:
+        return time.time() - self.last_seen < CONNECTED_WINDOW
+
+    def submit(self, method: str, url: str, headers: dict, body: Optional[bytes],
+               timeout: float = 120.0) -> Tuple[int, dict, bytes]:
+        job_id = uuid.uuid4().hex
+        slot = {"event": threading.Event(), "result": None}
+        with self._lock:
+            self._pending[job_id] = slot
+        self._jobs.put({
+            "id": job_id,
+            "method": method,
+            "url": url,
+            "headers": dict(headers or {}),
+            "body_b64": base64.b64encode(body).decode("ascii") if body is not None else None,
+        })
+        if not slot["event"].wait(timeout):
+            with self._lock:
+                self._pending.pop(job_id, None)
+            if not self.connected():
+                raise RelayError(NOT_CONNECTED_MSG)
+            raise RelayError(f"timed out waiting for Firefox: {method} {url}")
+        result = slot["result"]
+        if isinstance(result, RelayError):
+            raise result
+        return result
+
+    def next_job(self, wait: float) -> Optional[dict]:
+        """Called by the extension (long-poll). Returns a job or None."""
+        self.last_seen = time.time()
+        deadline = time.time() + wait
+        try:
+            while True:
+                remaining = max(0.0, deadline - time.time())
+                job = self._jobs.get(timeout=remaining) if remaining > 0 else self._jobs.get_nowait()
+                with self._lock:
+                    live = job["id"] in self._pending
+                if live:
+                    return job
+                # Submitter already gave up on this job; skip it.
+        except queue.Empty:
+            return None
+        finally:
+            self.last_seen = time.time()
+
+    def _resolve(self, job_id: str, result) -> bool:
+        with self._lock:
+            slot = self._pending.pop(job_id, None)
+        if slot is None:
+            return False
+        slot["result"] = result
+        slot["event"].set()
+        return True
+
+    def complete(self, job_id: str, status: int, headers: dict, body: bytes) -> bool:
+        return self._resolve(job_id, (int(status), dict(headers or {}), body))
+
+    def fail(self, job_id: str, message: str) -> bool:
+        return self._resolve(job_id, RelayError(message))
+
+
+RELAY = Relay()
+
+
+# ---------------------------------------------------------------------------
+# PortableMC integration
+# ---------------------------------------------------------------------------
+
+def _make_http_request():
+    from urllib.error import URLError
+    import portablemc.http as pmc_http
+
+    def http_request(method: str, url: str, *,
+                     data: Optional[bytes] = None,
+                     headers: Optional[dict] = None,
+                     accept: Optional[str] = None,
+                     content_type: Optional[str] = None):
+        headers = dict(headers or {})
+        if accept is not None:
+            headers["Accept"] = accept
+        if content_type is not None:
+            headers["Content-Type"] = content_type
+        try:
+            status, res_headers, body = RELAY.submit(method, url, headers, data)
+        except RelayError as error:
+            raise pmc_http.HttpError(pmc_http.HttpResponse(None), method, url, URLError(str(error)))
+        res = pmc_http.HttpResponse(None)
+        res.status, res.headers, res.data = status, res_headers, body
+        if not 200 <= status < 300:
+            raise pmc_http.HttpError(res, method, url, URLError(f"HTTP {status}"))
+        return res
+
+    return http_request
+
+
+def _fetch_entry(thread_id: int, entry):
+    from portablemc.download import DownloadResultError, DownloadResultProgress
+
+    def error(code, origin=None):
+        return DownloadResultError(thread_id, entry, code, origin)
+
+    try:
+        status, _headers, body = RELAY.submit("GET", entry.url, {}, None, timeout=DOWNLOAD_TIMEOUT)
+    except RelayError as e:
+        return error(DownloadResultError.CONNECTION, e)
+    if status == 404:
+        return error(DownloadResultError.NOT_FOUND)
+    if status != 200:
+        return error(DownloadResultError.CONNECTION, RelayError(f"HTTP {status} for {entry.url}"))
+    if entry.size is not None and len(body) != entry.size:
+        return error(DownloadResultError.INVALID_SIZE)
+    if entry.sha1 is not None and hashlib.sha1(body).hexdigest() != entry.sha1:
+        return error(DownloadResultError.INVALID_SHA1)
+
+    dst = entry.dst
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    part = dst.with_name(dst.name + ".part")
+    part.write_bytes(body)
+    os.replace(part, dst)
+    if entry.executable:
+        dst.chmod(0o755)
+    return DownloadResultProgress(thread_id, entry, len(body), 0.0, True)
+
+
+def _download(self, threads_count: int, *, partial_progress: bool = False):
+    """Replacement for DownloadList.download: same results, fetched through the relay."""
+    entries = [raw.entry for raw in self.entries]
+    if not entries or threads_count < 1:
+        return
+    workers = min(len(entries), DOWNLOAD_THREADS)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_fetch_entry, i % workers, e) for i, e in enumerate(entries)]
+        for count, future in enumerate(as_completed(futures), start=1):
+            yield count, future.result()
+
+
+_installed = False
+
+
+def install_into_portablemc() -> None:
+    global _installed
+    if _installed:
+        return
+    import portablemc.http as pmc_http
+    import portablemc.download as pmc_download
+    pmc_http.http_request = _make_http_request()
+    pmc_download.DownloadList.download = _download
+    _installed = True

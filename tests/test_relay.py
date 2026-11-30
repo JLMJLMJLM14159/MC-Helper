@@ -1,0 +1,133 @@
+import base64
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import FakeWorker, relay
+
+import portablemc.http as pmc_http
+from portablemc.download import DownloadEntry, DownloadList, DownloadResultError, DownloadResultProgress
+
+
+class SubmitTests(unittest.TestCase):
+
+    def test_submit_roundtrip(self):
+        with FakeWorker({"https://x.test/a": (200, b"hello")}) as w:
+            status, headers, body = relay.RELAY.submit("POST", "https://x.test/a", {"A": "1"}, b"payload", timeout=5)
+        self.assertEqual((status, body), (200, b"hello"))
+        job = w.seen[0]
+        self.assertEqual(job["method"], "POST")
+        self.assertEqual(job["headers"], {"A": "1"})
+        self.assertEqual(base64.b64decode(job["body_b64"]), b"payload")
+
+    def test_submit_times_out_without_worker(self):
+        with self.assertRaises(relay.RelayError) as cm:
+            relay.Relay().submit("GET", "https://x.test/none", {}, None, timeout=0.5)
+        self.assertIn("extension", str(cm.exception).lower())
+
+    def test_worker_failure_raises(self):
+        with FakeWorker({"https://x.test/f": "host not allowed: x.test"}):
+            with self.assertRaises(relay.RelayError) as cm:
+                relay.RELAY.submit("GET", "https://x.test/f", {}, None, timeout=5)
+        self.assertIn("host not allowed", str(cm.exception))
+
+    def test_connected_after_poll(self):
+        r = relay.Relay()
+        self.assertFalse(r.connected())
+        r.next_job(0)
+        self.assertTrue(r.connected())
+
+
+class PatchedHttpRequestTests(unittest.TestCase):
+
+    def test_json_response(self):
+        with FakeWorker({"https://x.test/j": (200, b'{"a": 1}')}):
+            res = pmc_http.http_request("GET", "https://x.test/j", accept="application/json")
+        self.assertEqual(res.status, 200)
+        self.assertEqual(res.json(), {"a": 1})
+
+    def test_non_2xx_raises_http_error(self):
+        with FakeWorker({"https://x.test/401": (401, b'{"e": 1}')}):
+            with self.assertRaises(pmc_http.HttpError) as cm:
+                pmc_http.http_request("GET", "https://x.test/401")
+        self.assertEqual(cm.exception.res.status, 401)
+        self.assertEqual(cm.exception.res.json(), {"e": 1})
+
+    def test_content_type_and_accept_become_headers(self):
+        with FakeWorker({"https://x.test/p": (200, b"{}")}) as w:
+            pmc_http.http_request("POST", "https://x.test/p", data=b"{}", content_type="application/json", accept="application/json")
+        self.assertEqual(w.seen[0]["headers"]["Content-Type"], "application/json")
+        self.assertEqual(w.seen[0]["headers"]["Accept"], "application/json")
+
+    def test_relay_error_becomes_status_0(self):
+        with FakeWorker({"https://x.test/f": "boom"}):
+            with self.assertRaises(pmc_http.HttpError) as cm:
+                pmc_http.http_request("GET", "https://x.test/f")
+        self.assertEqual(cm.exception.res.status, 0)
+
+
+class PatchedDownloadTests(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def run_dl(self, entries, routes):
+        dl = DownloadList()
+        for e in entries:
+            dl.add(e)
+        with FakeWorker(routes):
+            return list(dl.download(4))
+
+    def test_download_writes_and_verifies(self):
+        data = b"jar bytes"
+        dst = self.tmp / "sub" / "a.jar"
+        results = self.run_dl(
+            [DownloadEntry("https://x.test/a.jar", dst, size=len(data), sha1=hashlib.sha1(data).hexdigest())],
+            {"https://x.test/a.jar": (200, data)})
+        self.assertEqual(dst.read_bytes(), data)
+        self.assertIsInstance(results[-1][1], DownloadResultProgress)
+        self.assertTrue(results[-1][1].done)
+        self.assertEqual(results[-1][0], 1)
+
+    def test_sha1_mismatch_leaves_no_file(self):
+        dst = self.tmp / "b.jar"
+        results = self.run_dl(
+            [DownloadEntry("https://x.test/b.jar", dst, sha1="0" * 40)],
+            {"https://x.test/b.jar": (200, b"other")})
+        err = results[-1][1]
+        self.assertIsInstance(err, DownloadResultError)
+        self.assertEqual(err.code, DownloadResultError.INVALID_SHA1)
+        self.assertFalse(dst.exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_size_mismatch(self):
+        dst = self.tmp / "c.jar"
+        results = self.run_dl([DownloadEntry("https://x.test/c.jar", dst, size=99)],
+                              {"https://x.test/c.jar": (200, b"short")})
+        self.assertEqual(results[-1][1].code, DownloadResultError.INVALID_SIZE)
+
+    def test_404_is_not_found(self):
+        dst = self.tmp / "d.jar"
+        results = self.run_dl([DownloadEntry("https://x.test/missing", dst)], {})
+        self.assertEqual(results[-1][1].code, DownloadResultError.NOT_FOUND)
+
+    def test_relay_failure_is_connection(self):
+        dst = self.tmp / "e.jar"
+        results = self.run_dl([DownloadEntry("https://x.test/e", dst)], {"https://x.test/e": "net down"})
+        self.assertEqual(results[-1][1].code, DownloadResultError.CONNECTION)
+
+    def test_many_files_all_counted(self):
+        routes, entries = {}, []
+        for i in range(20):
+            url = f"https://x.test/f{i}"
+            routes[url] = (200, str(i).encode())
+            entries.append(DownloadEntry(url, self.tmp / f"f{i}"))
+        results = self.run_dl(entries, routes)
+        self.assertEqual(results[-1][0], 20)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), sorted(f"f{i}" for i in range(20)))
+
+
+if __name__ == "__main__":
+    unittest.main()
