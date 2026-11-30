@@ -205,4 +205,7 @@ def _open_firefox(url: str) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Run the importable `server` module, not this `__main__` copy, so routes that
+    # game.py / mods_api.py register (via `from server import api`) are the ones served.
+    import server
+    server.main()

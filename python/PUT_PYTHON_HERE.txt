@@ -1,0 +1,2 @@
+Unzip the Windows embeddable Python (64-bit, 3.12) here so that python\python.exe exists.
+See README.txt.

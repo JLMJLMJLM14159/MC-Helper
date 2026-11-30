@@ -4,3 +4,4 @@ game/
 *.part
 config.json
 dist/
+dist/
