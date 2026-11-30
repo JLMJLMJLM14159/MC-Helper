@@ -1,5 +1,6 @@
 """Microsoft sign-in (PortableMC's own app) and installing + launching Minecraft."""
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -243,12 +244,24 @@ def _play() -> None:
                 return
         version = make_version(pack, work_dir)
         version.auth_session = sess
+        settings = dict(packs_api.packs.DEFAULT_SETTINGS, **(pack.get("settings") or {}))
+        if settings.get("width") and settings.get("height"):
+            version.resolution = (int(settings["width"]), int(settings["height"]))
         env = version.install(watcher=_Progress(loaders.LOADER_NAMES.get(pack["loader"], "Minecraft")))
-        memory = config.load_config(CONFIG_PATH).get("memory") or "4G"
-        env.jvm_args.insert(0, f"-Xmx{memory}")
+        memory = settings.get("memory") or config.load_config(CONFIG_PATH).get("memory") or "4G"
+        import shlex
+        extra = shlex.split(settings.get("jvm_args") or "")
+        env.jvm_args[0:0] = [f"-Xmx{memory}"] + extra
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
-        env.run(LogRunner())
+        started = time.time()
+        try:
+            env.run(LogRunner())
+        finally:
+            try:
+                packs_api.packs.add_play_time(GAME_DIR, _folder, time.time() - started)
+            except (OSError, ValueError):
+                pass
         _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:
         if not RELAY_CONNECTED():

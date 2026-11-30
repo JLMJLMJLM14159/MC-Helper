@@ -113,3 +113,41 @@ class DisconnectedTests(unittest.TestCase):
                 loaders.available_loaders("1.21.1")
         finally:
             loaders._get_json = orig
+
+
+class PackInfoTests(unittest.TestCase):
+    def setUp(self):
+        self.g = Path(tempfile.mkdtemp())
+        packs_api.GAME_DIR = self.g
+        packs_api.CONFIG_PATH = self.g / "config.json"
+        p = packs.create_pack(self.g, "P", "1.21.1", "fabric", "0.16.9")
+        packs_api.select(p["folder"])
+        self.folder = p["folder"]
+
+    def call(self, method, path, body=None, query=None):
+        return server.API[(method, path)](query or {}, body or {})
+
+    def test_settings_and_notes_roundtrip(self):
+        status, info = self.call("POST", "/api/pack-info", {"settings": {"memory": "6G", "jvm_args": "-XX:+UseZGC", "width": 1280, "height": 720},
+                                                             "notes": "Kitchen sink pack"})
+        self.assertEqual(status, 200)
+        info = self.call("GET", "/api/pack-info")[1]
+        self.assertEqual(info["settings"], {"memory": "6G", "jvm_args": "-XX:+UseZGC", "width": 1280, "height": 720})
+        self.assertEqual(info["notes"], "Kitchen sink pack")
+        self.assertEqual(info["stats"], {"play_seconds": 0, "last_played": None})
+
+    def test_bad_settings_rejected(self):
+        for bad in [{"memory": "lots"}, {"memory": "999999G"}, {"width": 10}, {"jvm_args": "x" * 3000}]:
+            status, body = self.call("POST", "/api/pack-info", {"settings": bad})
+            self.assertEqual(status, 400, bad)
+
+    def test_icon_png_only(self):
+        import base64
+        png = b"\\x89PNG\\r\\n\\x1a\\n" + b"x" * 10
+        png = bytes(png.decode("unicode_escape"), "latin-1")
+        self.assertEqual(self.call("POST", "/api/pack-icon", {"png_b64": base64.b64encode(png).decode()})[0], 200)
+        self.assertEqual((self.g / "packs" / self.folder / "icon.png").read_bytes(), png)
+        got = self.call("GET", "/api/pack-icon", query={"folder": self.folder})[1]
+        self.assertEqual(base64.b64decode(got["png_b64"]), png)
+        self.assertEqual(self.call("POST", "/api/pack-icon", {"png_b64": base64.b64encode(b"GIF89a").decode()})[0], 400)
+        self.assertEqual(self.call("GET", "/api/pack-icon", query={"folder": "../x"})[0], 400)

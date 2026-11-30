@@ -266,3 +266,44 @@ class ByteGameTests(GameTestBase):
         relay.GAME_METER.update("j", 250_000_000)
         state = game._state()
         self.assertEqual((state["bytes"]["done"], state["bytes"]["total"]), (250_000_000, 1_000_000_000))
+
+
+class PackSettingsPlayTests(GameTestBase):
+    def test_play_uses_pack_settings_and_records_play_time(self):
+        import packs, packs_api, time as _t
+        game.RELAY_CONNECTED = lambda: True
+        PlayTests._store_session(self, {})
+        folder = config.load_config(game.CONFIG_PATH)["pack"]
+        d = packs.pack_dir(game.GAME_DIR, folder)
+        data = packs._read(d)
+        data["settings"] = {"memory": "6G", "jvm_args": "-XX:+UseZGC -Dfoo=1", "width": 1280, "height": 720}
+        packs._write(d, data)
+        ran = {}
+
+        class FakeEnv:
+            jvm_args = ["-Dx=1"]
+            game_args = []
+            def run(self, runner=None):
+                ran["args"] = list(self.jvm_args)
+                _t.sleep(1.1)
+
+        class FakeVersion:
+            auth_session = None
+            resolution = None
+            def install(self, watcher=None):
+                ran["resolution"] = self.resolution
+                return FakeEnv()
+
+        orig_v = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: True
+        game.make_version = lambda pack, work_dir: FakeVersion()
+        try:
+            game.play()
+        finally:
+            MicrosoftAuthSession.validate = orig_v
+        self.assertIsNone(game.STATE["error"])
+        self.assertEqual(ran["args"][:3], ["-Xmx6G", "-XX:+UseZGC", "-Dfoo=1"])
+        self.assertEqual(ran["resolution"], (1280, 720))
+        stats = packs._read(d)["stats"]
+        self.assertGreaterEqual(stats["play_seconds"], 1)
+        self.assertIsNotNone(stats["last_played"])

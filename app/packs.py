@@ -186,3 +186,90 @@ def migrate_legacy(game_dir: Path) -> Optional[str]:
         raise OSError("Couldn't move into the '1.21.1 Fabric' modpack: " + ", ".join(errors)
                       + ". Close programs using them and restart MC Helper.")
     return LEGACY_FOLDER if moved else None
+
+
+# ---------------------------------------------------------------------------
+# Per-pack settings, notes, icon, play time
+# ---------------------------------------------------------------------------
+
+DEFAULT_SETTINGS = {"memory": None, "jvm_args": "", "width": None, "height": None}
+ICON_MAX_BYTES = 2 * 1024 * 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def clean_settings(new: dict, old: Optional[dict] = None) -> dict:
+    out = dict(DEFAULT_SETTINGS, **(old or {}))
+    if "memory" in new:
+        m = new["memory"]
+        if m in (None, ""):
+            out["memory"] = None
+        elif not (isinstance(m, str) and re.fullmatch(r"\d{1,5}[MG]", m)) or \
+                (m.endswith("G") and int(m[:-1]) > 64) or (m.endswith("M") and int(m[:-1]) > 65536):
+            raise PackError("Memory looks like 4G or 4096M (up to 64G)")
+        else:
+            out["memory"] = m
+    if "jvm_args" in new:
+        a = new["jvm_args"] or ""
+        if not isinstance(a, str) or len(a) > 2000 or "\n" in a:
+            raise PackError("Java options must be one line, under 2000 characters")
+        out["jvm_args"] = a.strip()
+    for key in ("width", "height"):
+        if key in new:
+            v = new[key]
+            if v in (None, ""):
+                out[key] = None
+            else:
+                try:
+                    v = int(v)
+                except (TypeError, ValueError):
+                    raise PackError("Window size must be a number of pixels")
+                if not 320 <= v <= 7680:
+                    raise PackError("Window size must be between 320 and 7680 pixels")
+                out[key] = v
+    return out
+
+
+def pack_info(game_dir: Path, folder: str) -> dict:
+    d = pack_dir(game_dir, folder)
+    data = _read(d)
+    stats = dict({"play_seconds": 0, "last_played": None}, **(data.get("stats") or {}))
+    return {"settings": dict(DEFAULT_SETTINGS, **(data.get("settings") or {})), "notes": data.get("notes") or "",
+            "stats": stats, "has_icon": (d / "icon.png").is_file()}
+
+
+def update_pack_info(game_dir: Path, folder: str, settings: Optional[dict] = None,
+                     notes: Optional[str] = None) -> dict:
+    d = pack_dir(game_dir, folder)
+    data = _read(d)
+    if settings is not None:
+        data["settings"] = clean_settings(settings, data.get("settings"))
+    if notes is not None:
+        if len(notes) > 20000:
+            raise PackError("Notes are too long")
+        data["notes"] = notes
+    _write(d, data)
+    return pack_info(game_dir, folder)
+
+
+def set_icon(game_dir: Path, folder: str, png: bytes) -> None:
+    if not png.startswith(PNG_MAGIC) or len(png) > ICON_MAX_BYTES:
+        raise PackError("The icon must be a PNG image under 2 MB")
+    d = pack_dir(game_dir, folder)
+    part = d / "icon.png.part"
+    part.write_bytes(png)
+    os.replace(part, d / "icon.png")
+
+
+def get_icon(game_dir: Path, folder: str) -> Optional[bytes]:
+    p = pack_dir(game_dir, folder) / "icon.png"
+    return p.read_bytes() if p.is_file() else None
+
+
+def add_play_time(game_dir: Path, folder: str, seconds: float) -> None:
+    d = pack_dir(game_dir, folder)
+    data = _read(d)
+    stats = dict({"play_seconds": 0, "last_played": None}, **(data.get("stats") or {}))
+    stats["play_seconds"] = int(stats["play_seconds"]) + int(seconds)
+    stats["last_played"] = datetime.now().isoformat(timespec="seconds")
+    data["stats"] = stats
+    _write(d, data)

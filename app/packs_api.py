@@ -148,6 +148,51 @@ def post_delete(query, body):
     return {"moved_to": str(dest)}
 
 
+@api("GET", "/api/pack-info")
+@_user_errors
+def get_pack_info(query, body):
+    sel = selected()
+    if sel is None:
+        raise ValueError(NO_PACK)
+    return packs.pack_info(GAME_DIR, sel[0])
+
+
+@api("POST", "/api/pack-info")
+@_user_errors
+def post_pack_info(query, body):
+    sel = selected()
+    if sel is None:
+        raise ValueError(NO_PACK)
+    settings = body.get("settings")
+    notes = body.get("notes")
+    return packs.update_pack_info(GAME_DIR, sel[0], settings=settings if isinstance(settings, dict) else None,
+                                  notes=str(notes) if notes is not None else None)
+
+
+@api("POST", "/api/pack-icon")
+@_user_errors
+def post_pack_icon(query, body):
+    import base64
+    import binascii
+    sel = selected()
+    if sel is None:
+        raise ValueError(NO_PACK)
+    try:
+        png = base64.b64decode(str(body.get("png_b64", "")), validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("The icon must be a PNG image under 2 MB")
+    packs.set_icon(GAME_DIR, sel[0], png)
+    return {"ok": True}
+
+
+@api("GET", "/api/pack-icon")
+@_user_errors
+def get_pack_icon(query, body):
+    import base64
+    png = packs.get_icon(GAME_DIR, str(query.get("folder", "")))
+    return {"png_b64": base64.b64encode(png).decode("ascii") if png else None}
+
+
 def _state() -> dict:
     try:
         sel = selected()
