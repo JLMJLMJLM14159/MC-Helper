@@ -1,0 +1,245 @@
+"""Microsoft sign-in (PortableMC's own app) and installing + launching Minecraft."""
+import threading
+import uuid
+from pathlib import Path
+from typing import Optional
+from urllib.parse import parse_qs, urlencode
+
+import config
+import relay
+from server import api, AUTH_CALLBACK, STATE_PROVIDERS
+
+from portablemc.auth import AuthDatabase, AuthError, DoesNotOwnMinecraftError, MicrosoftAuthSession
+from portablemc.fabric import FabricVersion
+from portablemc.http import HttpError
+from portablemc.standard import (Context, DownloadCompleteEvent, DownloadProgressEvent,
+                                 DownloadStartEvent, VersionLoadingEvent, Watcher)
+
+# PortableMC's own Microsoft app (from portablemc/cli/__init__.py) — sign-in is done by
+# PortableMC's code; we only open the page in Firefox and receive the answer.
+APP_ID = "708e91b5-99f8-4a1d-80ec-e746cbb24771"
+REDIRECT_URI = "https://www.theorozier.fr/portablemc/auth"
+
+GAME_DIR = config.GAME_DIR
+CONFIG_PATH = config.CONFIG_FILE
+
+# Replaced in tests.
+RUN = lambda fn: threading.Thread(target=fn, daemon=True).start()  # noqa: E731
+RELAY_CONNECTED = lambda: relay.RELAY.connected()  # noqa: E731
+
+_lock = threading.Lock()
+STATE: dict = {}
+
+
+def reset_state() -> None:
+    STATE.clear()
+    STATE.update(busy=False, status="", progress=None, error=None)
+
+
+reset_state()
+
+
+def _set(**kw) -> None:
+    with _lock:
+        STATE.update(kw)
+
+
+def _db() -> AuthDatabase:
+    GAME_DIR.mkdir(parents=True, exist_ok=True)
+    db = AuthDatabase(GAME_DIR / "portablemc_auth.json")
+    db.load()
+    return db
+
+
+def _email() -> Optional[str]:
+    return config.load_config(CONFIG_PATH).get("email")
+
+
+def account() -> Optional[dict]:
+    email = _email()
+    if not email:
+        return None
+    sess = _db().get(email, MicrosoftAuthSession)
+    return {"username": sess.username} if sess else None
+
+
+class Login:
+    def __init__(self) -> None:
+        self.pending: Optional[dict] = None
+
+    def start(self, email: str) -> str:
+        email = (email or "").strip()
+        if not email or "@" not in email:
+            raise ValueError("Enter the email of your Microsoft account")
+        nonce = uuid.uuid4().hex
+        self.pending = {"email": email, "nonce": nonce}
+        _set(error=None, status="Waiting for you to sign in in the Microsoft tab…")
+        return "https://login.live.com/oauth20_authorize.srf?" + urlencode({
+            "client_id": APP_ID,
+            "redirect_uri": REDIRECT_URI,
+            "response_type": "code id_token",
+            "scope": "xboxlive.signin offline_access openid email",
+            "login_hint": email,
+            "nonce": nonce,
+            "state": f"port:{config.PORT}",
+            "prompt": "login",
+            "response_mode": "fragment",
+        })
+
+    def complete(self, query: str) -> None:
+        """Receive the sign-in result: a query string, or a pasted URL containing one."""
+        pending = self.pending
+        if pending is None:
+            return
+        text = (query or "").strip()
+        for sep in ("#", "?"):
+            if sep in text:
+                text = text.split(sep, 1)[1]
+        qs = {k: v[0] for k, v in parse_qs(text).items()}
+        if "error" in qs:
+            self.pending = None
+            _set(status="", error="Sign-in failed: " + qs.get("error_description", qs["error"]))
+            return
+        if "code" not in qs or "id_token" not in qs:
+            _set(error="That doesn't look like the sign-in result — try signing in again")
+            return
+        try:
+            ok = MicrosoftAuthSession.check_token_id(qs["id_token"], pending["email"], pending["nonce"])
+        except Exception:
+            ok = False
+        if not ok:
+            self.pending = None
+            _set(status="", error="Sign-in didn't match (did you sign in with a different email?) — try again")
+            return
+        self.pending = None
+        _set(status="Finishing sign-in through Firefox…", error=None)
+        RUN(lambda: self._finish(pending["email"], qs["code"]))
+
+    def _finish(self, email: str, code: str) -> None:
+        try:
+            db = _db()
+            sess = MicrosoftAuthSession.authenticate(db.get_client_id(), APP_ID, code, REDIRECT_URI)
+            db.put(email, sess)
+            db.save()
+            cfg = config.load_config(CONFIG_PATH)
+            cfg["email"] = email
+            config.save_config(cfg, CONFIG_PATH)
+            _set(status=f"Signed in as {sess.username}", error=None)
+        except DoesNotOwnMinecraftError:
+            _set(status="", error="This Microsoft account doesn't own Minecraft: Java Edition")
+        except (AuthError, HttpError) as e:
+            _set(status="", error=_friendly(e, "Sign-in failed"))
+
+
+LOGIN = Login()
+
+
+def _friendly(e: Exception, prefix: str) -> str:
+    if isinstance(e, HttpError) and e.res.status == 0:
+        return str(e.reason.reason) if hasattr(e.reason, "reason") else relay.NOT_CONNECTED_MSG
+    return f"{prefix}: {e}"
+
+
+class _Progress(Watcher):
+    def __init__(self) -> None:
+        self.total = 0
+
+    def handle(self, event) -> None:
+        if isinstance(event, VersionLoadingEvent):
+            _set(status=f"Preparing Minecraft {event.version}…")
+        elif isinstance(event, DownloadStartEvent):
+            self.total = event.entries_count
+            _set(status=f"Downloading {self.total} files through Firefox…", progress=0.0)
+        elif isinstance(event, DownloadProgressEvent):
+            if self.total and event.done:
+                _set(progress=event.count / self.total)
+        elif isinstance(event, DownloadCompleteEvent):
+            _set(progress=None)
+
+
+def make_version():
+    return FabricVersion.with_fabric(config.MC_VERSION, context=Context(GAME_DIR, GAME_DIR))
+
+
+def play() -> None:
+    with _lock:
+        if STATE["busy"]:
+            return
+        STATE.update(busy=True, error=None, progress=None, status="Starting…")
+    RUN(_play)
+
+
+def _play() -> None:
+    try:
+        if not RELAY_CONNECTED():
+            _set(error=relay.NOT_CONNECTED_MSG, status="")
+            return
+        email = _email()
+        db = _db()
+        sess = db.get(email, MicrosoftAuthSession) if email else None
+        if sess is None:
+            _set(error="Sign in first", status="")
+            return
+        _set(status="Checking sign-in…")
+        if not sess.validate():
+            try:
+                sess.refresh()
+                db.save()
+            except HttpError as e:
+                if e.res.status == 0:
+                    _set(error=_friendly(e, "Sign-in check failed"), status="")
+                else:
+                    _set(error="Sign-in expired — click Sign in again", status="")
+                return
+            except AuthError:
+                _set(error="Sign-in expired — click Sign in again", status="")
+                return
+        version = make_version()
+        version.auth_session = sess
+        env = version.install(watcher=_Progress())
+        memory = config.load_config(CONFIG_PATH).get("memory") or "4G"
+        env.jvm_args.insert(0, f"-Xmx{memory}")
+        _set(status="Minecraft is running", progress=None)
+        env.run()
+        _set(status="Minecraft closed")
+    except Exception as e:  # show anything unexpected on the page
+        _set(error=_friendly(e, "Couldn't start Minecraft"), status="")
+    finally:
+        _set(busy=False)
+
+
+# ---- page API -----------------------------------------------------------
+
+def _state() -> dict:
+    with _lock:
+        s = dict(STATE)
+    try:
+        s["account"] = account()
+    except Exception:
+        s["account"] = None
+    s["signing_in"] = LOGIN.pending is not None
+    return s
+
+
+STATE_PROVIDERS.append(_state)
+AUTH_CALLBACK.append(lambda q: LOGIN.complete(q))
+
+
+@api("POST", "/api/login")
+def post_login(query, body):
+    try:
+        return 200, {"auth_url": LOGIN.start(str(body.get("email", "")))}
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
+@api("POST", "/api/login/complete")
+def post_login_complete(query, body):
+    LOGIN.complete(str(body.get("pasted", "")))
+    return 200, {"ok": True}
+
+
+@api("POST", "/api/play")
+def post_play(query, body):
+    play()
+    return 200, {"ok": True}

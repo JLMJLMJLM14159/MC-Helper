@@ -1,0 +1,198 @@
+import base64
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs, urlencode
+
+from helpers import relay
+import config
+import game
+from portablemc.auth import AuthDatabase, MicrosoftAuthSession, OutdatedTokenError
+
+
+def fake_jwt(payload):
+    b = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    return f"x.{b}.y"
+
+
+class GameTestBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        game.GAME_DIR = self.tmp / "game"
+        game.CONFIG_PATH = self.tmp / "config.json"
+        game.RUN = lambda fn: fn()  # run "background" work synchronously
+        game.reset_state()
+        game.LOGIN.pending = None
+
+
+class LoginTests(GameTestBase):
+
+    def test_auth_url_params(self):
+        url = game.LOGIN.start("me@example.com")
+        parts = urlsplit(url)
+        self.assertEqual(f"{parts.scheme}://{parts.netloc}{parts.path}", "https://login.live.com/oauth20_authorize.srf")
+        q = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        self.assertEqual(q["client_id"], "708e91b5-99f8-4a1d-80ec-e746cbb24771")
+        self.assertEqual(q["redirect_uri"], "https://www.theorozier.fr/portablemc/auth")
+        self.assertEqual(q["response_type"], "code id_token")
+        self.assertEqual(q["scope"], "xboxlive.signin offline_access openid email")
+        self.assertEqual(q["response_mode"], "fragment")
+        self.assertEqual(q["state"], "port:7878")
+        self.assertEqual(q["prompt"], "login")
+        self.assertEqual(q["login_hint"], "me@example.com")
+        self.assertEqual(q["nonce"], game.LOGIN.pending["nonce"])
+
+    def test_start_rejects_empty_email(self):
+        with self.assertRaises(ValueError):
+            game.LOGIN.start("  ")
+
+    def test_wrong_nonce_sets_error_and_skips_authenticate(self):
+        game.LOGIN.start("me@example.com")
+        called = []
+        orig = MicrosoftAuthSession.authenticate
+        MicrosoftAuthSession.authenticate = classmethod(lambda *a, **k: called.append(1))
+        try:
+            game.LOGIN.complete(urlencode({"code": "c", "id_token": fake_jwt({"nonce": "other", "email": "me@example.com"})}))
+        finally:
+            MicrosoftAuthSession.authenticate = orig
+        self.assertEqual(called, [])
+        self.assertIn("didn't match", game.STATE["error"])
+
+    def test_microsoft_error_reported(self):
+        game.LOGIN.start("me@example.com")
+        game.LOGIN.complete(urlencode({"error": "access_denied", "error_description": "The user cancelled"}))
+        self.assertIn("cancelled", game.STATE["error"])
+
+    def test_complete_without_pending_is_ignored(self):
+        game.LOGIN.complete("code=x&id_token=y")
+        self.assertIsNone(game.STATE["error"])
+
+    def test_pasted_full_url_is_accepted(self):
+        nonce_holder = {}
+        game.LOGIN.start("me@example.com")
+        nonce = game.LOGIN.pending["nonce"]
+        sess = MicrosoftAuthSession()
+        sess.access_token, sess.username, sess.uuid = fake_jwt({"xuid": "1"}), "Steve", "u"
+        sess.client_id, sess.refresh_token, sess.app_id, sess.redirect_uri, sess.xuid = "c" * 36, "r", "a", "r", "1"
+        orig = MicrosoftAuthSession.authenticate
+        MicrosoftAuthSession.authenticate = classmethod(lambda cls, *a: sess)
+        try:
+            pasted = "https://www.theorozier.fr/portablemc/auth#" + urlencode(
+                {"code": "c", "id_token": fake_jwt({"nonce": nonce, "email": "ME@example.com"}), "state": "port:7878"})
+            game.LOGIN.complete(pasted)
+        finally:
+            MicrosoftAuthSession.authenticate = orig
+        self.assertIsNone(game.STATE["error"])
+        self.assertEqual(game.account(), {"username": "Steve"})
+        self.assertEqual(config.load_config(game.CONFIG_PATH)["email"], "me@example.com")
+
+
+class PlayTests(GameTestBase):
+
+    def _store_session(self, cls_patch):
+        sess = MicrosoftAuthSession()
+        sess.access_token, sess.username, sess.uuid = fake_jwt({"xuid": "1"}), "Steve", "u"
+        sess.client_id, sess.refresh_token, sess.app_id, sess.redirect_uri, sess.xuid = "c" * 36, "r", "a", "r", "1"
+        for k, v in cls_patch.items():
+            setattr(sess, k, v)
+        game.GAME_DIR.mkdir(parents=True, exist_ok=True)
+        db = AuthDatabase(game.GAME_DIR / "portablemc_auth.json")
+        db.put("me@example.com", sess)
+        db.save()
+        config.save_config({"memory": "4G", "email": "me@example.com"}, game.CONFIG_PATH)
+
+    def test_play_without_extension(self):
+        game.RELAY_CONNECTED = lambda: False
+        game.play()
+        self.assertIn("extension not connected", game.STATE["error"])
+
+    def test_play_not_signed_in(self):
+        game.RELAY_CONNECTED = lambda: True
+        game.play()
+        self.assertIn("Sign in", game.STATE["error"])
+
+    def test_play_expired_session_refresh_fails(self):
+        game.RELAY_CONNECTED = lambda: True
+        self._store_session({})
+        orig_v, orig_r = MicrosoftAuthSession.validate, MicrosoftAuthSession.refresh
+        MicrosoftAuthSession.validate = lambda self: False
+
+        def boom(self):
+            raise OutdatedTokenError("expired")
+        MicrosoftAuthSession.refresh = boom
+        try:
+            game.play()
+        finally:
+            MicrosoftAuthSession.validate, MicrosoftAuthSession.refresh = orig_v, orig_r
+        self.assertEqual(game.STATE["error"], "Sign-in expired — click Sign in again")
+        self.assertFalse(game.STATE["busy"])
+
+    def test_play_installs_then_runs_with_memory(self):
+        game.RELAY_CONNECTED = lambda: True
+        self._store_session({})
+        ran = {}
+
+        class FakeEnv:
+            jvm_args = ["-Dx=1"]
+            def run(self):
+                ran["args"] = list(self.jvm_args)
+
+        class FakeVersion:
+            def __init__(self):
+                self.auth_session = None
+            def install(self, watcher=None):
+                ran["session"] = self.auth_session.username
+                return FakeEnv()
+
+        orig_v = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: True
+        game.make_version = lambda: FakeVersion()
+        try:
+            game.play()
+        finally:
+            MicrosoftAuthSession.validate = orig_v
+        self.assertIsNone(game.STATE["error"])
+        self.assertEqual(ran["session"], "Steve")
+        self.assertEqual(ran["args"][0], "-Xmx4G")
+        self.assertFalse(game.STATE["busy"])
+
+
+@unittest.skipUnless(os.environ.get("LIVE") == "1", "live install test (downloads ~600 MB)")
+class LiveInstallTests(unittest.TestCase):
+    def test_fabric_install_through_relay(self):
+        import urllib.request
+        from helpers import FakeWorker
+        from portablemc.standard import Context
+        from portablemc.fabric import FabricVersion
+
+        class NetWorker(FakeWorker):
+            def _run(self):
+                import threading
+                def do(job):
+                    body = base64.b64decode(job["body_b64"]) if job["body_b64"] else None
+                    req = urllib.request.Request(job["url"], body, job["headers"], method=job["method"])
+                    try:
+                        with urllib.request.urlopen(req, timeout=300) as r:
+                            self.relay.complete(job["id"], r.status, dict(r.headers), r.read())
+                    except urllib.error.HTTPError as e:
+                        self.relay.complete(job["id"], e.code, dict(e.headers), e.read())
+                    except Exception as e:
+                        self.relay.fail(job["id"], str(e))
+                while not self._stop.is_set():
+                    job = self.relay.next_job(0.2)
+                    if job:
+                        threading.Thread(target=do, args=(job,), daemon=True).start()
+
+        d = Path(os.environ.get("LIVE_DIR") or tempfile.mkdtemp())
+        with NetWorker({}):
+            v = FabricVersion.with_fabric(config.MC_VERSION, context=Context(d, d))
+            v.set_auth_offline("Test", None)  # install only; never launched
+            env = v.install()
+        self.assertTrue(any("fabric" in a for a in env.game_args + env.jvm_args + [env.main_class]))
+        self.assertTrue((d / "versions").is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()
