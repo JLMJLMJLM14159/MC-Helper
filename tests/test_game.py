@@ -149,7 +149,8 @@ class PlayTests(GameTestBase):
         ran = {}
 
         class FakeEnv:
-            jvm_args = ["-Dx=1"]
+            # Like PortableMC: the Java program comes first, then its options.
+            jvm_args = [r"C:\mc\game\jvm\java-runtime-delta\bin\javaw.exe", "-Dx=1"]
             def run(self, runner=None):
                 ran["args"] = list(self.jvm_args)
                 ran["runner"] = type(runner).__name__
@@ -170,7 +171,8 @@ class PlayTests(GameTestBase):
             MicrosoftAuthSession.validate = orig_v
         self.assertIsNone(game.STATE["error"])
         self.assertEqual(ran["session"], "Steve")
-        self.assertEqual(ran["args"][0], "-Xmx4G")
+        self.assertTrue(ran["args"][0].endswith("javaw.exe"), "Java must stay first in the command")
+        self.assertEqual(ran["args"][1], "-Xmx4G")
         self.assertEqual(ran["pack"], "My Pack")
         self.assertEqual(ran["runner"], "LogRunner")
         self.assertEqual(ran["work"].parent, game.GAME_DIR / "packs")
@@ -281,7 +283,7 @@ class PackSettingsPlayTests(GameTestBase):
         ran = {}
 
         class FakeEnv:
-            jvm_args = ["-Dx=1"]
+            jvm_args = ["/game/jvm/java-runtime-delta/bin/java", "-Dx=1"]
             game_args = []
             def run(self, runner=None):
                 ran["args"] = list(self.jvm_args)
@@ -302,7 +304,7 @@ class PackSettingsPlayTests(GameTestBase):
         finally:
             MicrosoftAuthSession.validate = orig_v
         self.assertIsNone(game.STATE["error"])
-        self.assertEqual(ran["args"][:3], ["-Xmx6G", "-XX:+UseZGC", "-Dfoo=1"])
+        self.assertEqual(ran["args"][:4], ["/game/jvm/java-runtime-delta/bin/java", "-Xmx6G", "-XX:+UseZGC", "-Dfoo=1"])
         self.assertEqual(ran["resolution"], (1280, 720))
         stats = packs._read(d)["stats"]
         self.assertGreaterEqual(stats["play_seconds"], 1)

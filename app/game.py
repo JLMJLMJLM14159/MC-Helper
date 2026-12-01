@@ -307,7 +307,8 @@ def _play() -> None:
         env = version.install(watcher=_Progress(loaders.LOADER_NAMES.get(pack["loader"], "Minecraft")))
         memory = settings.get("memory") or config.load_config(CONFIG_PATH).get("memory") or "4G"
         extra = split_jvm_args(settings.get("jvm_args") or "")
-        env.jvm_args[0:0] = [f"-Xmx{memory}"] + extra
+        # PortableMC puts the Java program first; options go right after it.
+        env.jvm_args[1:1] = [f"-Xmx{memory}"] + extra
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
         started = time.time()
