@@ -462,6 +462,7 @@ class StopRouteTests(unittest.TestCase):
     def test_stop_route_and_content_task_marked_stopped(self):
         import server, mods_api, tasks, mods
         mods_api.RUN = lambda fn: fn()
+        __import__('helpers').reset_queue()
         tasks.finish()
 
         def work(progress):

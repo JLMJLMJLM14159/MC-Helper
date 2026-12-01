@@ -108,6 +108,7 @@ class WorldsApiTests(unittest.TestCase):
         g = Path(tempfile.mkdtemp())
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = g, g / "config.json"
         mods_api.RUN = lambda fn: fn()
+        __import__('helpers').reset_queue()
         tasks.finish()
         p = packs.create_pack(g, "P", "1.21.1", "fabric", "x")
         packs_api.select(p["folder"])

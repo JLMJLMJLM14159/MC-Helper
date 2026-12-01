@@ -71,6 +71,19 @@ class CurseForgeTests(unittest.TestCase):
         self.assertEqual(len(mods.SUBMIT.calls), 3, "optional files are skipped")
         self.assertEqual(mods.SUBMIT.calls[0], "https://www.curseforge.com/api/v1/mods/1/files/10/download")
 
+    def test_stopped_import_keeps_what_it_downloaded(self):
+        import store
+        store.configure(self.g / "cache")
+        mods.SUBMIT = FakeCF({(1, 10): ("jei.jar", b"JEI")})  # file 2 isn't there: the import stops
+        data = cf_zip([{"projectID": 1, "fileID": 10}, {"projectID": 2, "fileID": 20}])
+        with self.assertRaises(mods.ModError):
+            curseforge.install_any(self.g, data)
+        mods.SUBMIT = FakeCF({(2, 20): ("b.jar", b"B")})  # next try: jei.jar comes from the cache
+        pack = curseforge.install_any(self.g, data)
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual((d / "mods" / "jei.jar").read_bytes(), b"JEI")
+        self.assertEqual(len(mods.SUBMIT.calls), 1, "only the missing file was downloaded")
+
     def test_failure_leaves_nothing_and_bad_files_refused(self):
         mods.SUBMIT = FakeCF({})
         with self.assertRaises(mods.ModError):

@@ -56,3 +56,16 @@ class FakeWorker:
             else:
                 status, body = route
                 self.relay.complete(job["id"], status, {"content-type": "application/json"}, body)
+
+
+def reset_queue():
+    """An empty, unpaused download queue with nothing running (between tests)."""
+    import mods_api
+    import tasks
+    with mods_api._qlock:
+        mods_api.QUEUE.clear()
+        mods_api.FAILED.clear()
+        mods_api.PAUSE["reason"] = None
+        mods_api._running[0] = None
+    tasks.finish()
+    relay.RELAY.reset_cancel()

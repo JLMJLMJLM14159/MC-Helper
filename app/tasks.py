@@ -23,7 +23,7 @@ def start(label: str, total: int = 1) -> bool:
                     error=None, needs_world=None, stopped=False)
         _started[0] = time.time()
         relay.CONTENT_METER.begin(0)
-        relay.RELAY.reset_cancel()
+        relay.RELAY.reset_cancel("content")
     logbuf.add("helper", f"Started: {label}")
     return True
 

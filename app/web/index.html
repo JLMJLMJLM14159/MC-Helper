@@ -90,7 +90,10 @@
   .play { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
   .play button { font-size: 18px; padding: 12px 44px; }
   .side-actions { display: grid; grid-template-columns: 1fr; gap: 8px; width: 100%; }
-  #side .play .action-btn, .play .action-btn { display: flex; align-items: center; gap: 10px; width: 100%; font-size: 14px;
+  #downloads .action-btn { margin-top: 10px; }
+  .small-btn { font-size: 13px; padding: 4px 10px; }
+  .bar.mini { height: 5px; max-width: 260px; margin-top: 5px; }
+  #side .play .action-btn, .play .action-btn, #downloads .action-btn { display: flex; align-items: center; gap: 10px; width: 100%; font-size: 14px;
     padding: 8px 12px; text-align: left; border-radius: 10px; }
   .action-btn .ab-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
     background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 16px; }
@@ -209,20 +212,30 @@
           <span class="ab-icon" aria-hidden="true">⇣</span>
           <span class="ab-text"><span class="ab-title">Game files elsewhere…</span><small id="play-elsewhere-sub">Minecraft and the loader</small></span>
         </button>
-        <button id="queue-btn" class="action-btn" hidden title="Downloads waiting their turn: reorder or remove them">
-          <span class="ab-icon" aria-hidden="true">☰</span>
-          <span class="ab-text"><span class="ab-title">Queue</span><small id="queue-sub"></small></span>
-        </button>
       </div>
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
       <div id="pct" class="muted" hidden style="white-space: pre-line;"></div>
-      <div id="task" hidden style="width: 100%;">
+      <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
+    </section>
+    <section class="card" id="downloads">
+      <div class="row" style="justify-content: space-between;">
+        <h2 style="margin: 0; font-size: 15px;">Downloads</h2>
+        <div class="row">
+          <button id="dl-stop" class="small-btn" hidden title="Pause the downloads: what's downloading stays first in the queue">■ Stop</button>
+          <button id="dl-resume" class="small-btn primary" hidden>▶ Resume</button>
+        </div>
+      </div>
+      <div id="dl-idle" class="muted" style="font-size: 13px; margin-top: 6px;">Nothing downloading. Mods, packs and modpacks you install show here.</div>
+      <div id="task" hidden style="width: 100%; margin-top: 6px;">
         <div id="task-label" class="muted"></div>
         <div class="bar" style="max-width: none;"><div></div></div>
       </div>
       <div id="task-done" class="muted" hidden></div>
-      <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
+      <button id="queue-btn" class="action-btn" hidden title="Everything waiting to download: reorder, move to the front, or remove">
+        <span class="ab-icon" aria-hidden="true">☰</span>
+        <span class="ab-text"><span class="ab-title">Queue</span><small id="queue-sub"></small></span>
+      </button>
     </section>
     <section class="card" id="downloads-card">
       <h2 style="margin: 0 0 6px; font-size: 15px;">Settings</h2>
@@ -435,15 +448,20 @@ function render() {
 
   if (typeof renderCrash === 'function') renderCrash();
   const q = state.queue || {};
-  $('queue-btn').hidden = !(q.count || q.failed || q.paused);
-  $('queue-sub').textContent = [`${q.count || 0} waiting`, q.paused ? 'paused' : '', q.failed ? `${q.failed} failed` : ''].filter(Boolean).join(' · ');
+  const t = state.task || {};
+  $('queue-btn').hidden = !(q.count || q.failed || q.paused || t.active);
+  $('dl-stop').hidden = !t.active;
+  $('dl-resume').hidden = !(q.paused && !t.active);
+  $('dl-idle').hidden = !!(t.active || q.count || q.paused);
+  $('queue-sub').textContent = [`${q.count || 0} waiting`, q.paused === 'stopped' ? 'paused' : q.paused ? 'waiting for a world' : '',
+    q.failed ? `${q.failed} failed` : ''].filter(Boolean).join(' · ');
   $('queue-btn').classList.toggle('attention', !!(q.paused || q.failed));
   $('queue-btn').setAttribute('aria-label', `Queue: ${$('queue-sub').textContent}`);
   $('play-elsewhere-sub').textContent = pack
     ? `Minecraft ${pack.mc_version}${pack.loader === 'vanilla' ? '' : ` + ${LOADER_NAMES[pack.loader] || pack.loader}`} for ${pack.name}` : 'Minecraft and the loader';
   $('play-elsewhere').disabled = !pack;
   if (!$('queue-area').hidden && typeof renderQueue === 'function') renderQueue();
-  const working = !!state.busy || !!(state.task && state.task.active);
+  const working = !!state.busy || !!state.running;  // Play's own work only: downloads have their own Stop
   $('play').classList.toggle('stop', working);
   $('play').classList.toggle('primary', !working);
   if (working) {
@@ -595,6 +613,14 @@ $('access-copy').addEventListener('click', () => {
 });
 
 // ---------- play ----------
+$('dl-stop').addEventListener('click', async () => {
+  try { await call('POST', '/api/queue/stop'); } catch (e) { showError(e.message); }
+  poll();
+});
+$('dl-resume').addEventListener('click', async () => {
+  try { await call('POST', '/api/queue/resume'); } catch (e) { showError(e.message); }
+  poll();
+});
 $('play').addEventListener('click', async () => {
   if ($('play').classList.contains('stop')) {
     if (state.running && !confirm('Force-close Minecraft? Anything not saved in the game will be lost.')) return;
@@ -935,8 +961,8 @@ function renderTask() {
   if (!t.active && t.seq !== undefined && t.seq !== handledTaskSeq) {
     handledTaskSeq = t.seq;
     if (t.error) showError(t.error);
-    $('task-done').textContent = t.stopped ? 'Stopped.' : '';
-    $('task-done').hidden = !t.stopped;
+    $('task-done').textContent = t.stopped ? 'Paused — it stays first in the queue. Click Resume to carry on.' : '';
+    $('task-done').hidden = !t.stopped || !(state.queue && state.queue.paused);
     loadPacks();  // a modpack install / import may have made and selected a new pack
     refreshContent();
   }

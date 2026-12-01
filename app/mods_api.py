@@ -2,6 +2,7 @@
 
 Installs and updates run in the background as one `tasks` task the page polls."""
 import threading
+from typing import Optional
 import uuid
 
 import mods
@@ -68,75 +69,110 @@ def _guarded(fn):
     return wrapper
 
 
-# ---- the queue: content jobs wait their turn instead of "a download is already running" ----
+# ---- the download queue --------------------------------------------------------
+# One list. The job at the front runs; it stays in the list until it has finished, so a
+# Stop (or moving another job in front of it) never loses it: it waits again, and what it
+# already downloaded is kept (finished files stay; modpacks keep theirs in the cache).
 _qlock = threading.RLock()
-QUEUE: list = []        # [{"id", "label", "work", "project_id", "cleanup"}] waiting, in order
-FAILED: list = []       # recent queued jobs that failed: [{"label", "error"}]
-PAUSE = {"reason": None}  # None, "stopped" (Stop was pressed) or "world" (a data pack needs a world)
+QUEUE: list = []          # [{"id", "label", "work", "project_id", "cleanup", "progress", "queued", "stop"}]
+FAILED: list = []         # recent queued jobs that failed: [{"label", "error"}]
+PAUSE = {"reason": None}  # None, "stopped" (the downloads Stop button) or "world" (a data pack needs a world)
+_running: list = [None]   # the job running now (always QUEUE[0] while it runs)
 
 
 def _background(label: str, work, project_id=None, cleanup=None):
-    """Run `work(progress)` as the content task now, or queue it if one is running.
-    Returns an API response. `cleanup()` runs if the job is removed from the queue."""
+    """Add `work(progress)` to the download queue (it starts at once if nothing else is
+    running). Returns an API response. `cleanup()` runs if the job is removed."""
+    item = {"id": uuid.uuid4().hex[:8], "label": label, "work": work, "project_id": project_id,
+            "cleanup": cleanup, "progress": None, "queued": False, "stop": None}
     with _qlock:
-        busy = tasks.TASK.get("active") or (QUEUE and not PAUSE["reason"])
-        if busy or not tasks.start(label, 1):
-            item = {"id": uuid.uuid4().hex[:8], "label": label, "work": work,
-                    "project_id": project_id, "cleanup": cleanup}
+        if PAUSE["reason"] == "world" and _running[0] is None:
+            PAUSE["reason"] = None  # this is the answer to "which world?": it goes first
+            QUEUE.insert(0, item)
+        else:
             QUEUE.append(item)
-            return 200, {"queued": True, "id": item["id"], "position": len(QUEUE)}
-    _launch(label, work, project_id)
-    return 200, {"started": True}
+        position = QUEUE.index(item)
+        starts_now = _running[0] is None and not PAUSE["reason"] and position == 0
+        item["queued"] = not starts_now
+    _pump()
+    if starts_now:
+        return 200, {"started": True}
+    return 200, {"queued": True, "id": item["id"], "position": position}
 
 
-def _launch(label, work, project_id, queued=False):
-    def run():
-        stopped = False
-        try:
-            work(lambda lbl, done, total: tasks.step(lbl, done, total))
-            stopped = relay.RELAY.cancelled()
-            tasks.finish(stopped=stopped)
-        except Exception as e:  # noqa: BLE001 — a Stop shows up as whatever error the work hit
-            if relay.RELAY.cancelled():
-                stopped = True
-                tasks.finish(stopped=True)
-            else:
-                _finish_error(e, project_id)
-                if queued and not tasks.TASK.get("needs_world"):
-                    import logbuf
-                    err = tasks.TASK.get("error") or str(e)
-                    with _qlock:
-                        FAILED.append({"label": label, "error": err})
-                        del FAILED[:-20]
-                    logbuf.add("helper", f"Queued job failed: {label} — {err}", "error")
-        _after(stopped)
-
-    tasks.TASK["needs_world"] = None
-    RUN(run)
-
-
-def _after(stopped: bool) -> None:
-    """A content task ended: start the next queued job unless the queue is paused."""
+def _pump() -> None:
+    """Start the job at the front of the queue, if nothing is running and it isn't paused."""
     with _qlock:
-        if stopped:
-            PAUSE["reason"] = "stopped" if QUEUE else None
-        elif tasks.TASK.get("needs_world"):
-            PAUSE["reason"] = "world" if QUEUE else None
-        elif PAUSE["reason"] == "world":
-            PAUSE["reason"] = None  # the data pack went into its world: carry on
-        if PAUSE["reason"] or not QUEUE or tasks.TASK.get("active"):
+        if _running[0] is not None or PAUSE["reason"] or not QUEUE:
             return
         item = QUEUE[0]
         if not tasks.start(item["label"], 1):
             return
-        QUEUE.pop(0)
-    _launch(item["label"], item["work"], item["project_id"], queued=True)
+        _running[0] = item
+        item["stop"] = None
+        tasks.TASK["needs_world"] = None
+    RUN(lambda: _run(item))
+
+
+def _run(item: dict) -> None:
+    error = None
+
+    def progress(lbl, done, total):
+        tasks.step(lbl, done, total)
+        item["progress"] = {"done": done, "total": total}
+    try:
+        with relay.lane("content"):  # the downloads Stop button cancels only these requests
+            item["work"](progress)
+    except Exception as e:  # noqa: BLE001 — a Stop shows up as whatever error the work hit
+        error = e
+    stopped = relay.RELAY.cancelled("content")
+    with _qlock:
+        why = item.get("stop")  # "moved" (another job went in front), "removed", or None (Stop)
+        if stopped:
+            item["progress"] = dict(item["progress"] or {"done": 0, "total": 1},
+                                    bytes=relay.CONTENT_METER.snapshot()["done"])
+            if why is None:
+                PAUSE["reason"] = "stopped"
+        elif item in QUEUE:
+            QUEUE.remove(item)
+        _running[0] = None
+    if stopped:
+        tasks.finish(stopped=True)
+        if why == "removed" and item.get("cleanup"):
+            item["cleanup"]()
+    elif error is not None:
+        _finish_error(error, item["project_id"])
+        if tasks.TASK.get("needs_world"):
+            with _qlock:
+                PAUSE["reason"] = "world"  # wait for the world to be picked (or cancelled)
+        elif item["queued"]:
+            import logbuf
+            err = tasks.TASK.get("error") or str(error)
+            with _qlock:
+                FAILED.append({"label": item["label"], "error": err})
+                del FAILED[:-20]
+            logbuf.add("helper", f"Queued job failed: {item['label']} — {err}", "error")
+    else:
+        tasks.finish()
+    relay.RELAY.reset_cancel("content")
+    _pump()
+
+
+def _interrupt(item: dict, why: Optional[str]) -> None:
+    """Stop the running job; it goes back to waiting (or away, if removed)."""
+    item["stop"] = why
+    relay.RELAY.cancel("content")
 
 
 def queue_snapshot() -> dict:
     with _qlock:
-        return {"items": [{"id": q["id"], "label": q["label"]} for q in QUEUE],
+        return {"items": [{"id": q["id"], "label": q["label"], "running": q is _running[0],
+                           "progress": None if q is _running[0] else q.get("progress")} for q in QUEUE],
                 "paused": PAUSE["reason"], "failed": list(FAILED)}
+
+
+def _find(body):
+    return next((q for q in QUEUE if q["id"] == body.get("id")), None)
 
 
 @api("GET", "/api/queue")
@@ -147,22 +183,26 @@ def get_queue(query, body):
 @api("POST", "/api/queue/remove")
 def post_queue_remove(query, body):
     with _qlock:
-        item = next((q for q in QUEUE if q["id"] == body.get("id")), None)
+        item = _find(body)
         if item is None:
             return 400, {"error": "That's no longer in the queue"}
         QUEUE.remove(item)
-        if not QUEUE:
+        running = item is _running[0]
+        if running:
+            _interrupt(item, "removed")  # its clean-up runs when it has stopped
+        if not QUEUE and PAUSE["reason"] == "stopped":
             PAUSE["reason"] = None
-    if item.get("cleanup"):
+    if not running and item.get("cleanup"):
         item["cleanup"]()
     return 200, queue_snapshot()
 
 
 @api("POST", "/api/queue/move")
 def post_queue_move(query, body):
-    """Move one job to position `to` (0 = next)."""
+    """Move one job to position `to` (0 = the front, even in front of the running one:
+    that one pauses, keeps what it downloaded, and carries on after)."""
     with _qlock:
-        item = next((q for q in QUEUE if q["id"] == body.get("id")), None)
+        item = _find(body)
         if item is None:
             return 400, {"error": "That's no longer in the queue"}
         try:
@@ -171,6 +211,9 @@ def post_queue_move(query, body):
             return 400, {"error": "Bad position"}
         QUEUE.remove(item)
         QUEUE.insert(to, item)
+        running = _running[0]
+        if running is not None and QUEUE[0] is not running:
+            _interrupt(running, "moved")
     return 200, queue_snapshot()
 
 
@@ -181,9 +224,26 @@ def post_queue_clear(query, body):
         QUEUE.clear()
         FAILED.clear()
         PAUSE["reason"] = None
+        running = _running[0]
+        if running is not None:
+            _interrupt(running, "removed")
     for item in dropped:
-        if item.get("cleanup"):
+        if item is not running and item.get("cleanup"):
             item["cleanup"]()
+    return 200, queue_snapshot()
+
+
+@api("POST", "/api/queue/stop")
+def post_queue_stop(query, body):
+    """The downloads Stop button: pause the queue; the running job waits at the front."""
+    with _qlock:
+        running = _running[0]
+        if running is not None:
+            _interrupt(running, None)
+        elif QUEUE:
+            PAUSE["reason"] = "stopped"
+    import logbuf
+    logbuf.add("helper", "Stop: downloads paused")
     return 200, queue_snapshot()
 
 
@@ -191,8 +251,7 @@ def post_queue_clear(query, body):
 def post_queue_resume(query, body):
     with _qlock:
         PAUSE["reason"] = None
-    relay.RELAY.reset_cancel()
-    _after(False)
+    _pump()
     return 200, queue_snapshot()
 
 
@@ -550,9 +609,14 @@ def post_task_dismiss(query, body):
     with _qlock:
         if PAUSE["reason"] == "world":
             PAUSE["reason"] = None
-    _after(False)
+    _pump()
     return 200, {"ok": True}
 
 
-STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot(),
-                                "queue": {"count": len(QUEUE), "paused": PAUSE["reason"], "failed": len(FAILED)}})
+def _queue_state() -> dict:
+    with _qlock:
+        waiting = len(QUEUE) - (1 if _running[0] is not None else 0)
+        return {"count": waiting, "paused": PAUSE["reason"], "failed": len(FAILED), "running": _running[0] is not None}
+
+
+STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot(), "queue": _queue_state()})

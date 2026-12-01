@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -229,6 +230,93 @@ class LiveModsTests(unittest.TestCase):
         self.assertTrue(any(h["title"] == "Sodium" for h in mods.search("sodium", **P)))
 
 
+
+class LiveQueueTests(unittest.TestCase):
+    """The queue with real background threads and jobs that take a while."""
+
+    def setUp(self):
+        import mods_api, tasks, server, threading
+        self.mods_api, self.tasks, self.server, self.threading = mods_api, tasks, server, threading
+        mods_api.RUN = lambda fn: threading.Thread(target=fn, daemon=True).start()
+        tasks.finish()
+        mods_api.QUEUE.clear(); mods_api.FAILED.clear(); mods_api.PAUSE["reason"] = None
+        relay.RELAY.reset_cancel()
+        self.log = []
+
+    def tearDown(self):
+        self.call("/api/queue/clear")
+        self.wait(lambda: self.mods_api._running[0] is None)
+        self.mods_api.RUN = lambda fn: fn()
+        self.mods_api.FAILED.clear(); self.mods_api.PAUSE["reason"] = None
+        relay.RELAY.reset_cancel()
+
+    def job(self, name, steps=40):
+        """A pretend download: `steps` small steps; a Stop makes it fail like a download would."""
+        def work(progress):
+            start = len([l for l in self.log if l == f"{name} step"])
+            for n in range(start, steps):
+                if relay.RELAY.cancelled("content"):
+                    raise relay.RelayError("Stopped")
+                time.sleep(0.01)
+                self.log.append(f"{name} step")
+                progress(f"{name}", n + 1, steps)
+            self.log.append(f"{name} done")
+        return work
+
+    def wait(self, cond, timeout=5):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return
+            time.sleep(0.01)
+        self.fail("timed out")
+
+    def call(self, path, body=None):
+        return self.server.API[("POST" if path != "/api/queue" else "GET", path)]({}, body or {})[1]
+
+    def test_stop_keeps_the_running_job_at_the_front(self):
+        bg = self.mods_api._background
+        bg("A", self.job("A"))
+        bg("B", self.job("B", 5))
+        self.wait(lambda: self.log.count("A step") > 3)
+        q = self.call("/api/queue/stop")
+        self.wait(lambda: not self.tasks.TASK["active"])
+        q = self.call("/api/queue")
+        self.assertEqual([i["label"] for i in q["items"]], ["A", "B"], "A is still first after Stop")
+        self.assertEqual(q["paused"], "stopped")
+        self.assertGreater(q["items"][0]["progress"]["done"], 3, "its progress is kept")
+        self.call("/api/queue/resume")
+        self.wait(lambda: "B done" in self.log)
+        self.assertLess(self.log.index("A done"), self.log.index("B done"), "A finished first, then B")
+        self.assertEqual(self.call("/api/queue")["items"], [])
+
+    def test_moving_a_job_in_front_pauses_the_running_one(self):
+        bg = self.mods_api._background
+        bg("A", self.job("A"))
+        bg("B", self.job("B", 5))
+        self.wait(lambda: self.log.count("A step") > 3)
+        b = self.call("/api/queue")["items"][1]
+        self.call("/api/queue/move", {"id": b["id"], "to": 0})
+        self.wait(lambda: "B done" in self.log)
+        q = self.call("/api/queue")
+        self.assertEqual(q["paused"], None)
+        self.wait(lambda: "A done" in self.log)
+        before_b = self.log[:self.log.index("B step")].count("A step")
+        self.assertEqual(self.log.count("A step"), 40, "A carried on where it was, it didn't start over")
+        self.assertGreater(before_b, 3)
+
+    def test_removing_the_running_job_moves_on(self):
+        bg = self.mods_api._background
+        bg("A", self.job("A"))
+        bg("B", self.job("B", 3))
+        self.wait(lambda: self.log.count("A step") > 2)
+        a = self.call("/api/queue")["items"][0]
+        self.assertTrue(a["running"])
+        self.call("/api/queue/remove", {"id": a["id"]})
+        self.wait(lambda: "B done" in self.log)
+        self.assertNotIn("A done", self.log)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -242,6 +330,7 @@ class ModsApiTests(unittest.TestCase):
         packs_api.GAME_DIR = self.g
         packs_api.CONFIG_PATH = self.g / "config.json"
         mods_api.RUN = lambda fn: fn()  # background work runs inline in tests
+        __import__('helpers').reset_queue()
         tasks.finish()
         mods_api.QUEUE.clear(); mods_api.FAILED.clear(); mods_api.PAUSE["reason"] = None
         self.mr = FakeModrinth()
@@ -274,22 +363,16 @@ class ModsApiTests(unittest.TestCase):
         p = self.select_new()
         self.mr.add("iris", "Iris", "i1", "iris.jar", b"I")
         self.mr.add("lith", "Lithium", "l1", "lithium.jar", b"L")
-        self.tasks.start("busy", 1)
-        status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
-        self.assertEqual((status, body["queued"], body["position"]), (200, True, 1))
-        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "iris", "title": "Iris"})
-        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "lith", "title": "Lithium"})
+        with self.mods_api._qlock:  # hold the queue so the installs line up first
+            self.mods_api.PAUSE["reason"] = "stopped"
+            for pid, title in (("sodium", "Sodium"), ("iris", "Iris"), ("lith", "Lithium")):
+                status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": pid, "title": title})
+                self.assertEqual((status, body["queued"]), (200, True))
         q = self.call("GET", "/api/queue")[1]
         self.assertEqual([i["label"] for i in q["items"]], ["Install Sodium into P", "Install Iris into P", "Install Lithium into P"])
-        # rearrange and delete
         self.call("POST", "/api/queue/move", body={"id": q["items"][2]["id"], "to": 0})
-        q = self.call("GET", "/api/queue")[1]
-        self.assertEqual([i["label"] for i in q["items"]][0], "Install Lithium into P")
-        self.call("POST", "/api/queue/remove", body={"id": q["items"][1]["id"]})  # Sodium
-        self.assertEqual(len(self.call("GET", "/api/queue")[1]["items"]), 2)
-        # the running job ends: the queue runs by itself, in order
-        self.tasks.finish()
-        self.mods_api._after(False)
+        self.call("POST", "/api/queue/remove", body={"id": q["items"][0]["id"]})  # Sodium
+        self.call("POST", "/api/queue/resume")  # runs inline here, in order
         mods_dir = self.g / "packs" / p["folder"] / "mods"
         self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "lithium.jar"])
         self.assertEqual(self.call("GET", "/api/queue")[1]["items"], [])
@@ -344,19 +427,16 @@ class ModsApiTests(unittest.TestCase):
         self.call("POST", "/api/update-all", body={"kind": "mod", "files": ["lithium-1.jar"]})
         self.assertEqual(sorted(x.name for x in m.iterdir()), ["a.jar", "iris-1.jar", "lithium-2.jar"])
 
-    def test_stop_pauses_the_queue_and_failures_are_listed(self):
+    def test_failures_are_listed(self):
         self.select_new()
-        self.tasks.start("busy", 1)
-        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "nope", "title": "Missing"})
-        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
-        self.tasks.finish(stopped=True)
-        self.mods_api._after(True)  # Stop was pressed
-        q = self.call("GET", "/api/queue")[1]
-        self.assertEqual((q["paused"], len(q["items"])), ("stopped", 2))
-        self.call("POST", "/api/queue/resume")
-        q = self.call("GET", "/api/queue")[1]
+        with self.mods_api._qlock:
+            self.mods_api.PAUSE["reason"] = "stopped"
+            self.call("POST", "/api/install", body={"kind": "mod", "project_id": "nope", "title": "Missing"})
+            self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
+        q = self.call("POST", "/api/queue/resume")[1]
         self.assertEqual((q["paused"], q["items"]), (None, []))
         self.assertEqual([f["label"] for f in q["failed"]], ["Install Missing into P"])
+
 
     def test_datapack_needing_world_reported_on_task(self):
         p = self.select_new()

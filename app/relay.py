@@ -110,6 +110,32 @@ GAME_METER = Meter()      # Play: game files, libraries, Java
 CONTENT_METER = Meter()   # mods, resource packs, shaders, data packs, modpacks
 
 
+# Lanes: who a request is for, so one Stop button doesn't cancel the other's downloads.
+#   "game": Play (game files, sign-in check)   "content": the download queue
+#   "ui": everything else (searching, details pages…) — never cancelled.
+LANES = ("game", "content")
+_lane = threading.local()
+
+
+def current_lane() -> str:
+    return getattr(_lane, "name", "ui")
+
+
+class lane:
+    """`with relay.lane("game"):` — requests made in this thread belong to that lane."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __enter__(self):
+        self.prev = getattr(_lane, "name", None)
+        _lane.name = self.name
+        return self
+
+    def __exit__(self, *exc):
+        _lane.name = self.prev
+
+
 class Relay:
     """A job queue between the local program (submit) and the extension (next_job/complete)."""
 
@@ -119,30 +145,34 @@ class Relay:
         self._lock = threading.Lock()
         self.connected_window = connected_window
         self.last_seen = 0.0
-        self._cancel = threading.Event()
+        self._cancelled: set = set()
 
-    # -- Stop button --------------------------------------------------------
-    def cancel_all(self) -> None:
-        """Fail every waiting/running request with "Stopped" and refuse new ones until
-        reset_cancel() (called when the next action starts)."""
-        self._cancel.set()
+    # -- Stop buttons -------------------------------------------------------
+    def cancel(self, name: str) -> None:
+        """Fail every waiting/running request of one lane with "Stopped", and refuse new
+        ones in that lane until reset_cancel(name)."""
         with self._lock:
-            pending = list(self._pending.items())
-            self._pending.clear()
-        for _job_id, slot in pending:
+            self._cancelled.add(name)
+            mine = [(jid, slot) for jid, slot in self._pending.items() if slot.get("lane") == name]
+            for jid, _slot in mine:
+                del self._pending[jid]  # the extension skips jobs nobody waits for any more
+        for _jid, slot in mine:
             slot["result"] = RelayError("Stopped")
             slot["event"].set()
-        while True:
-            try:
-                self._jobs.get_nowait()
-            except queue.Empty:
-                break
 
-    def cancelled(self) -> bool:
-        return self._cancel.is_set()
+    def cancel_all(self) -> None:
+        for name in LANES:
+            self.cancel(name)
 
-    def reset_cancel(self) -> None:
-        self._cancel.clear()
+    def cancelled(self, name: Optional[str] = None) -> bool:
+        return (name or current_lane()) in self._cancelled
+
+    def reset_cancel(self, name: Optional[str] = None) -> None:
+        with self._lock:
+            if name is None:
+                self._cancelled.clear()
+            else:
+                self._cancelled.discard(name)
 
     def heartbeat(self) -> None:
         self.last_seen = time.time()
@@ -157,12 +187,13 @@ class Relay:
         Fails at once if the extension isn't connected, and as soon as it goes silent.
         `timeout` counts from when the extension picks the job up, not from queueing.
         """
-        if self._cancel.is_set():
+        my_lane = current_lane()
+        if my_lane in self._cancelled:
             raise RelayError("Stopped")
         if not self.connected():
             raise RelayError(NOT_CONNECTED_MSG)
         job_id = uuid.uuid4().hex
-        slot = {"event": threading.Event(), "result": None, "picked": None, "meter": meter}
+        slot = {"event": threading.Event(), "result": None, "picked": None, "meter": meter, "lane": my_lane}
         with self._lock:
             self._pending[job_id] = slot
         self._jobs.put({
@@ -361,8 +392,13 @@ def _download(self, threads_count: int, *, partial_progress: bool = False):
                               "name": urllib.parse.unquote(e.url.rsplit("/", 1)[-1]) or e.dst.name})
         raise Collected()
     workers = min(len(entries), parallel())
+    my_lane = current_lane()
+
+    def fetch(i, e):
+        with lane(my_lane):  # worker threads download for the same Stop button
+            return _fetch_entry(i, e)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(_fetch_entry, i % workers, e) for i, e in enumerate(entries)]
+        futures = [pool.submit(fetch, i % workers, e) for i, e in enumerate(entries)]
         for count, future in enumerate(as_completed(futures), start=1):
             yield count, future.result()
 

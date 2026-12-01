@@ -77,7 +77,18 @@ def folder_for(name: str, data: bytes) -> str:
     return "resourcepacks"
 
 
+def _alias(f: dict) -> str:
+    return f"curseforge-{f['projectID']}-{f['fileID']}"
+
+
 def _download(f: dict):
+    import store
+    kept = store.by_name(_alias(f))  # downloaded before an earlier try was paused or stopped
+    if kept:
+        data = store.pop_bytes(kept)
+        names = [n for n, digests in store._names().items() if kept in digests and not n.startswith("curseforge-")]
+        if data is not None:
+            return (names[0] if names else f"{f['projectID']}-{f['fileID']}.jar"), data
     url = DOWNLOAD.format(p=f["projectID"], f=f["fileID"])
     try:
         status, headers, data = mods._submit("GET", url, {}, None, timeout=600, meter=mods.relay.CONTENT_METER)
@@ -105,11 +116,13 @@ def install(game_dir: Path, source, progress=None) -> dict:
         pack_dir.mkdir()
         try:
             total = len(info["files"])
+            got = []  # (path, file) downloaded so far, kept if this stops part-way
             for i, f in enumerate(info["files"], start=1):
                 fname, data = _download(f)
                 dest = pack_dir / folder_for(fname, data) / fname
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
+                got.append((dest, f))
                 if progress:
                     progress(f"Downloaded {fname}", i, total)
             for n in info["overrides"]:
@@ -125,11 +138,23 @@ def install(game_dir: Path, source, progress=None) -> dict:
                                     "source": {"curseforge": True, "version": info["version"]}})
             os.rename(pack_dir, root / folder)
         except BaseException:
+            _keep(locals().get("got") or [])
             shutil.rmtree(pack_dir, ignore_errors=True)
             raise
     finally:
         z.close()
     return packs.get_pack(game_dir, folder)
+
+
+def _keep(got) -> None:
+    """Stopped part-way: keep what was downloaded so the next try only fetches the rest."""
+    import hashlib
+    import store
+    for path, f in got:
+        try:
+            store.keep(path, hashlib.sha1(path.read_bytes()).hexdigest(), alias=_alias(f))
+        except OSError:
+            pass
 
 
 def install_any(game_dir: Path, source, progress=None) -> dict:

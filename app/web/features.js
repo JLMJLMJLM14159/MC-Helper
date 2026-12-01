@@ -728,7 +728,7 @@ let queueSig = '';
 function renderQueue() {
   const q = state.queue || {};
   const sig = `${q.count}|${q.paused}|${q.failed}|${state.task && state.task.seq}`;
-  if (sig !== queueSig) { queueSig = sig; loadQueue(); }
+  if (sig !== queueSig) { queueSig = sig; loadQueue(); } else drawQueue();  // live bar for the running one
 }
 async function queueAction(path, body) {
   try { queueData = await call('POST', path, body || {}); } catch (e) { showError(e.message); }
@@ -740,28 +740,44 @@ function drawQueue() {
   const q = queueData || { items: [], failed: [], paused: null };
   const t = state.task || {};
   const head = [el('button', { onclick: () => { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); } }, '← Back'),
-    el('h2', {}, 'Download queue')];
-  const now = t.active ? el('p', {}, 'Now: ', el('b', {}, t.label || 'working…')) : el('p', { class: 'muted' }, 'Nothing is downloading right now.');
+    el('h2', {}, 'Download queue'),
+    el('p', { class: 'muted', style: 'margin-top: 0; font-size: 13px;' },
+      'The first one downloads; it stays here until it has finished. Moving another one to the front pauses it '
+      + 'and keeps what it already downloaded.')];
   const paused = q.paused ? el('div', { class: 'banner warn' },
     q.paused === 'stopped' ? 'Paused because you pressed Stop. ' : 'Paused until you pick a world for the data pack (or cancel). ',
     el('button', { class: 'primary', onclick: () => queueAction('/api/queue/resume') }, 'Resume')) : null;
   const n = q.items.length;
-  const rows = q.items.map((it, i) => el('li', { class: 'mod' },
-    el('span', { class: 'count' }, `${i + 1}.`),
-    el('div', { class: 'grow' }, el('div', { class: 'title' }, it.label)),
-    el('button', { title: 'Do this next', disabled: i === 0 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: 0 }) }, 'Next'),
-    el('button', { title: 'Move up', 'aria-label': `Move ${it.label} up`, disabled: i === 0 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: i - 1 }) }, '↑'),
-    el('button', { title: 'Move down', 'aria-label': `Move ${it.label} down`, disabled: i === n - 1 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: i + 1 }) }, '↓'),
-    el('button', { 'aria-label': `Remove ${it.label}`, onclick: () => queueAction('/api/queue/remove', { id: it.id }) }, 'Remove')));
+  const bar = (frac) => el('div', { class: 'bar mini' }, el('div', { style: `width: ${(Math.min(Math.max(frac, 0), 1) * 100).toFixed(1)}%` }));
+  const rows = q.items.map((it, i) => {
+    let status = null;
+    if (it.running) {
+      const tb = t.bytes || {};
+      const frac = tb.total > 0 ? tb.done / tb.total : (t.done || 0) / Math.max(t.total || 1, 1);
+      status = el('div', { class: 'sub' }, el('b', {}, 'Downloading now'), ` · ${t.label || ''}` + (t.total > 1 ? ` (${t.done} of ${t.total})` : ''), bar(frac));
+    } else if (it.progress && (it.progress.done || it.progress.bytes)) {
+      const pr = it.progress;
+      status = el('div', { class: 'sub' }, `Paused part-way: ${pr.total > 1 ? `${pr.done} of ${pr.total} files` : ''}`
+        + (pr.bytes ? `${pr.total > 1 ? ' · ' : ''}${fmtBytes(pr.bytes)} downloaded` : '') + ' — kept for when it carries on',
+        bar((pr.done || 0) / Math.max(pr.total || 1, 1)));
+    }
+    return el('li', { class: 'mod' + (it.running ? ' current' : '') },
+      el('span', { class: 'count' }, it.running ? '▶' : `${i + 1}.`),
+      el('div', { class: 'grow' }, el('div', { class: 'title' }, it.label), status),
+      it.running || i === 0 ? null : el('button', { title: 'Download this now (what is downloading pauses and keeps its progress)',
+        onclick: () => queueAction('/api/queue/move', { id: it.id, to: 0 }) }, q.items[0] && q.items[0].running ? 'Do now' : 'First'),
+      el('button', { title: 'Move up', 'aria-label': `Move ${it.label} up`, disabled: i === 0 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: i - 1 }) }, '↑'),
+      el('button', { title: 'Move down', 'aria-label': `Move ${it.label} down`, disabled: i === n - 1 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: i + 1 }) }, '↓'),
+      el('button', { 'aria-label': `Remove ${it.label}`, onclick: () => queueAction('/api/queue/remove', { id: it.id }) }, 'Remove'));
+  });
   const failed = (q.failed || []).length ? el('div', {}, el('h3', {}, 'Failed'),
     el('ul', {}, ...q.failed.map((f) => el('li', { class: 'mod' }, el('div', { class: 'grow' },
       el('div', { class: 'title' }, f.label), el('div', { class: 'sub' }, f.error)))))) : null;
-  area.replaceChildren(...head, now, paused || '',
-    el('h3', {}, `Waiting (${n})`),
-    n ? el('ul', { id: 'queue-list' }, ...rows) : el('p', { class: 'muted' }, 'Nothing waiting. Click Install on more things while a download runs and they\'ll line up here.'),
+  area.replaceChildren(...head, paused || '',
+    n ? el('ul', { id: 'queue-list' }, ...rows) : el('p', { class: 'muted' }, 'Nothing downloading or waiting. Click Install on things and they\'ll line up here.'),
     failed || '',
     (n || (q.failed || []).length) ? el('div', { class: 'row', style: 'margin-top: 10px;' },
-      el('button', { onclick: () => { if (confirm('Remove everything from the queue?')) queueAction('/api/queue/clear'); } }, 'Clear queue')) : '');
+      el('button', { onclick: () => { if (confirm('Remove everything from the queue (including what is downloading now)?')) queueAction('/api/queue/clear'); } }, 'Clear queue')) : '');
 }
 $('queue-btn').addEventListener('click', openQueue);
 

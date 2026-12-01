@@ -278,23 +278,38 @@ class CancelTests(unittest.TestCase):
         r = relay.Relay()
         r.heartbeat()
         out = {}
-        t = threading.Thread(target=lambda: out.setdefault("e", self._try(r)))
-        t.start()
+
+        def run(name, url):
+            with relay.lane(name):
+                out[name] = self._try(r, url)
+        game = threading.Thread(target=run, args=("game", "https://x.test/game"))
+        content = threading.Thread(target=run, args=("content", "https://x.test/mod"))
+        game.start(); content.start()
         time.sleep(0.3)
         t0 = time.time()
-        r.cancel_all()
-        t.join(3)
+        r.cancel("game")  # Play's Stop: only the game's downloads
+        game.join(3)
         self.assertLess(time.time() - t0, 2)
-        self.assertEqual(str(out["e"]), "Stopped")
-        self.assertTrue(r.cancelled())
-        with self.assertRaises(relay.RelayError):
+        self.assertEqual(str(out["game"]), "Stopped")
+        self.assertTrue(content.is_alive(), "the download queue carries on")
+        self.assertTrue(r.cancelled("game"))
+        self.assertFalse(r.cancelled("content"))
+        with relay.lane("game"), self.assertRaises(relay.RelayError):
             r.submit("GET", "https://x.test/b", {}, None, timeout=5)
-        self.assertIsNone(r.next_job(0), "queue emptied")
+        job = r.next_job(0)
+        self.assertEqual(job["url"], "https://x.test/mod", "the cancelled job is skipped")
+        r.complete(job["id"], 200, {}, b"ok")
+        content.join(3)
+        self.assertEqual(out["content"][0], 200)
+        r.reset_cancel("game")
+        self.assertFalse(r.cancelled("game"))
+        r.cancel_all()
+        self.assertTrue(r.cancelled("content") and r.cancelled("game"))
+        self.assertFalse(r.cancelled(), "the page's own requests (searching…) are never stopped")
         r.reset_cancel()
-        self.assertFalse(r.cancelled())
 
-    def _try(self, r):
+    def _try(self, r, url="https://x.test/a"):
         try:
-            r.submit("GET", "https://x.test/a", {}, None, timeout=30)
+            return r.submit("GET", url, {}, None, timeout=30)
         except relay.RelayError as e:
             return e

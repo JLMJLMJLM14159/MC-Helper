@@ -84,6 +84,7 @@ class LinkApiTests(LinkTests):
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"
         packs_api.select(self.pack["folder"])
         mods_api.RUN = lambda fn: fn()
+        __import__('helpers').reset_queue()
         tasks.finish()
 
     def call(self, m, path, body=None, q=None):

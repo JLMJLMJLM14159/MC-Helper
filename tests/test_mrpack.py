@@ -133,6 +133,7 @@ class ModpackApiTests(unittest.TestCase):
         g = Path(tempfile.mkdtemp())
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = g, g / "config.json"
         mods_api.RUN = lambda fn: fn()
+        __import__('helpers').reset_queue()
         tasks.finish()
         mr = FakeModrinth()
         mods.SUBMIT = mr
@@ -276,6 +277,7 @@ class ExportImportTests(unittest.TestCase):
         from helpers import relay as relay_mod
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"
         mods_api.RUN = lambda fn: fn()
+        __import__('helpers').reset_queue()
         mods_api.UPLOADS = self.g.parent / "uploads"
         tasks.finish()
         srv = server.make_server(port=0, relay_obj=relay_mod.Relay())
@@ -312,6 +314,7 @@ class ExportImportTests(unittest.TestCase):
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"
         packs_api.select(self.folder)
         mods_api.RUN = lambda fn: fn()
+        __import__('helpers').reset_queue()
         opened = []
         mods_api.OPEN_FOLDER = lambda p: opened.append(p)
         tasks.finish()

@@ -690,26 +690,45 @@ const tests = {
       ELSEWHERE_MAKING = { active: false, error: null };
     });
   },
-  async 'queue: installs wait in line and can be reordered and removed'() {
-    let queue = { items: [{ id: 'a', label: 'Install Sodium into Survival+' }, { id: 'b', label: 'Install Iris into Survival+' }], paused: null, failed: [{ label: 'Install Nope into Survival+', error: 'No version of this mod' }] };
-    await withPage(state({ task: { seq: 2, active: true, label: 'Downloading lithium.jar', done: 0, total: 1, error: null }, queue: { count: 2, paused: null, failed: 1 } }), async (page, posts) => {
+  async 'queue: the running one stays first; move in front, progress kept, reorder, remove'() {
+    let queue = { items: [
+      { id: 'r', label: 'Install Lithium into Survival+', running: true, progress: null },
+      { id: 'a', label: 'Install Sodium into Survival+', running: false, progress: { done: 12, total: 40, bytes: 31457280 } },
+      { id: 'b', label: 'Install Iris into Survival+', running: false, progress: null }],
+    paused: null, failed: [{ label: 'Install Nope into Survival+', error: 'No version of this mod' }] };
+    const moves = [];
+    await withPage(state({ task: { seq: 2, active: true, label: 'Downloading lithium.jar', done: 1, total: 4, error: null }, queue: { count: 2, paused: null, failed: 1, running: true } }), async (page, posts) => {
       await page.route('**/api/queue**', (r) => {
         const u = new globalThis.URL(r.request().url());
-        if (u.pathname === '/api/queue/move') queue = { ...queue, items: [queue.items[1], queue.items[0]] };
-        if (u.pathname === '/api/queue/remove') queue = { ...queue, items: queue.items.filter((i) => i.id !== r.request().postDataJSON().id) };
+        const body = r.request().postDataJSON() || {};
+        if (u.pathname === '/api/queue/move') {
+          moves.push(body);
+          const it = queue.items.find((x) => x.id === body.id);
+          const rest = queue.items.filter((x) => x.id !== body.id);
+          rest.splice(body.to, 0, it);
+          queue = { ...queue, items: rest };
+        }
+        if (u.pathname === '/api/queue/remove') queue = { ...queue, items: queue.items.filter((x) => x.id !== body.id) };
         return r.fulfill({ contentType: 'application/json', body: JSON.stringify(queue) });
       });
       await page.route('**/api/install', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ queued: true, position: 3 }) }));
       await page.locator('#results li', { hasText: 'Iris Shaders' }).getByRole('button', { name: 'Install', exact: true }).click();
       await page.getByRole('button', { name: 'Queued (#3)' }).waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Queue: 2 waiting · 1 failed' }).click();
-      await page.getByText('Now: Downloading lithium.jar').waitFor({ timeout: 3000 });
-      await page.locator('#queue-list li').first().getByText('Install Sodium into Survival+').waitFor({ timeout: 3000 });
+      const first = page.locator('#queue-list li').first();
+      await first.getByText('Downloading now').waitFor({ timeout: 3000 });
+      await first.getByText('Install Lithium into Survival+').waitFor({ timeout: 1000 });
+      const sodium = page.locator('#queue-list li', { hasText: 'Sodium' });
+      await sodium.getByText(/Paused part-way: 12 of 40 files · 30.0 MB downloaded/).waitFor({ timeout: 2000 });
+      assert.strictEqual(await sodium.locator('.bar.mini > div').evaluate((e) => e.style.width), '30%');
       await page.getByText('No version of this mod').waitFor({ timeout: 2000 });
+      await sodium.getByRole('button', { name: 'Do now' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(moves.at(-1), { id: 'a', to: 0 });
+      await page.locator('#queue-list li').first().getByText('Install Sodium into Survival+').waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Move Install Iris into Survival+ up' }).click();
-      await page.locator('#queue-list li').first().getByText('Install Iris into Survival+').waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Remove Install Sodium into Survival+' }).click();
-      await page.waitForFunction(() => document.querySelectorAll('#queue-list li').length === 1, null, { timeout: 3000 });
+      await page.waitForFunction(() => document.querySelectorAll('#queue-list li').length === 2, null, { timeout: 3000 });
     });
   },
   async 'parallel downloads setting saves'() {
@@ -763,21 +782,28 @@ const tests = {
       assert.ok(posts.some((p) => p.path === '/api/stop'));
     });
   },
-  async 'one progress area: mod downloads show under Play, which becomes Stop'() {
-    await withPage(state({ task: { seq: 2, active: true, label: 'Installed Sodium', done: 1, total: 2, error: null } }), async (page, posts) => {
-      await page.locator('.play #task').getByText('Installed Sodium (1 of 2)').waitFor({ timeout: 3000 });
-      assert.strictEqual(await page.getByRole('heading', { name: 'Downloads' }).count(), 0, 'no second Downloads panel');
-      assert.ok(await page.getByRole('heading', { name: 'Settings' }).isVisible());
-      await page.getByRole('button', { name: '■ Stop' }).click();
+  async 'downloads have their own card and Stop; Play works at the same time'() {
+    await withPage(state({ task: { seq: 2, active: true, label: 'Installed Sodium', done: 1, total: 2, error: null }, queue: { count: 0, paused: null, failed: 0, running: true } }), async (page, posts) => {
+      await page.locator('#downloads #task').getByText('Installed Sodium (1 of 2)').waitFor({ timeout: 3000 });
+      assert.ok(await page.getByRole('button', { name: /Play Survival\+/ }).isEnabled(), 'Play is still Play while mods download');
+      await page.locator('#dl-stop').click();
       await page.waitForTimeout(200);
-      assert.ok(posts.some((p) => p.path === '/api/stop'));
+      assert.ok(posts.some((p) => p.path === '/api/queue/stop'));
+      assert.ok(!posts.some((p) => p.path === '/api/stop'), "the game's Stop isn't used");
+      await page.getByRole('button', { name: /Play Survival\+/ }).click();
+      await page.waitForTimeout(200);
+      assert.ok(posts.some((p) => p.path === '/api/play'));
     });
   },
-  async 'stopped downloads say so'() {
+  async 'paused downloads say so and can be resumed'() {
     await withPage(state({ task: { seq: 1, active: false } }), async (page, posts, setState) => {
       await page.waitForTimeout(600);
-      setState(state({ task: { seq: 2, active: false, label: 'Installed Sodium', done: 1, total: 2, error: null, stopped: true } }));
-      await page.getByText('Stopped.').waitFor({ timeout: 3000 });
+      setState(state({ task: { seq: 2, active: false, label: 'Installed Sodium', done: 1, total: 2, error: null, stopped: true },
+        queue: { count: 1, paused: 'stopped', failed: 0, running: false } }));
+      await page.getByText('Paused — it stays first in the queue').waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: '▶ Resume' }).click();
+      await page.waitForTimeout(200);
+      assert.ok(posts.some((p) => p.path === '/api/queue/resume'));
     });
   },
   async 'modpack mods are a collapsed dropdown, remembered per pack'() {

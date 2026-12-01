@@ -125,7 +125,7 @@ def take(sha1: Optional[str], dst: Path) -> bool:
         return True
 
 
-def keep(path: Path, sha1: str) -> bool:
+def keep(path: Path, sha1: str, alias: Optional[str] = None) -> bool:
     """Move an already-downloaded file (whose SHA-1 is `sha1`) into the cache, so the next
     try uses it instead of downloading it again. False if it wasn't kept."""
     with _lock:
@@ -139,9 +139,10 @@ def keep(path: Path, sha1: str) -> bool:
         except OSError:
             return False
         names = _names()
-        names.setdefault(path.name, [])
-        if sha1 not in names[path.name]:
-            names[path.name].append(sha1)
+        for n in filter(None, (path.name, alias)):
+            names.setdefault(n, [])
+            if sha1 not in names[n]:
+                names[n].append(sha1)
         _save_names(names)
         return True
 

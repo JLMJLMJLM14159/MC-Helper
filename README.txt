@@ -138,9 +138,14 @@ or reset to the default skin.
 
 SLOW DOWNLOADS
 --------------
-- Queue: click Install on more things while something downloads and they wait
-  in line. "Queue (N waiting)" under Play shows the list: move jobs up/down,
-  "Next", remove, or clear. Stop pauses the queue (Resume carries on).
+- Play and downloads are separate: the Downloads card (under Play) has its own
+  Stop / Resume, so you can play while mods download, and stopping one never
+  stops the other.
+- Queue: everything you install lines up in one queue. The first one downloads
+  and stays in the queue until it has completely finished. Stop pauses it (it
+  stays first; Resume carries on). "Do now" moves another one in front: the
+  running one pauses, keeps what it already downloaded (shown as a small bar),
+  and carries on afterwards. You can also move jobs up/down or remove them.
 - A modpack install that stops part-way keeps what it already downloaded;
   installing again only fetches the rest.
 - Parallel downloads (left column, under Settings): how many files download at

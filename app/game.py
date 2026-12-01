@@ -265,7 +265,8 @@ _stop_game = [False]
 
 
 def stop() -> None:
-    """Stop button: close a running Minecraft, or cancel downloads/installs in progress."""
+    """Play's Stop button: close a running Minecraft, or cancel the game's downloads.
+    (The download queue has its own Stop; this one leaves it alone.)"""
     import subprocess
     r = CURRENT_RUNNER[0]
     proc = getattr(r, "process", None)
@@ -281,8 +282,8 @@ def stop() -> None:
                 proc.kill()
         threading.Thread(target=make_sure, daemon=True).start()
         return
-    logbuf.add("helper", "Stop: cancelling downloads")
-    relay.RELAY.cancel_all()
+    logbuf.add("helper", "Stop: cancelling the game's downloads")
+    relay.RELAY.cancel("game")
     if STATE.get("busy"):
         _set(status="Stopping…")
 
@@ -304,12 +305,17 @@ def play() -> None:
         if STATE["busy"]:
             return
         STATE.update(busy=True, error=None, progress=None, status="Starting…", crash=None)
-    relay.RELAY.reset_cancel()
+    relay.RELAY.reset_cancel("game")
     _stop_game[0] = False
     RUN(_play)
 
 
 def _play() -> None:
+    with relay.lane("game"):  # requests made for Play: Play's Stop cancels only these
+        _play_in_lane()
+
+
+def _play_in_lane() -> None:
     try:
         if not RELAY_CONNECTED():
             _set(error=relay.NOT_CONNECTED_MSG, status="")
@@ -363,7 +369,7 @@ def _play() -> None:
         env.jvm_args[1:1] = [f"-Xmx{memory}"] + extra + relay_args
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         launch_seq = logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
-        if relay.RELAY.cancelled():
+        if relay.RELAY.cancelled("game"):
             _stopped()
             return
         if config.load_config(CONFIG_PATH).get("minimize_on_launch"):
@@ -392,7 +398,7 @@ def _play() -> None:
         if not STATE.get("crash"):
             _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:
-        if relay.RELAY.cancelled():
+        if relay.RELAY.cancelled("game"):
             _stopped()
             return
         if not RELAY_CONNECTED():
@@ -401,7 +407,7 @@ def _play() -> None:
             msg = f"{len(e.errors)} files failed to download through Firefox — click Play to try again"
         _set(error=msg, status="", progress=None)
     except Exception as e:  # show anything unexpected on the page
-        if relay.RELAY.cancelled():
+        if relay.RELAY.cancelled("game"):
             _stopped()
             return
         _set(error=_friendly(e, "Couldn't start Minecraft"), status="")
