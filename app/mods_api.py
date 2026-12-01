@@ -232,18 +232,28 @@ def get_installed(query, body):
 @_guarded
 def get_browse(query, body):
     kind = str(query.get("kind") or "mod")
+    category = str(query.get("category") or "")[:40]
     if kind == "modpack":
         res = mods.browse(query.get("q", ""), kind="modpack", mc_version="", loader="",
-                          sort=query.get("sort", "downloads"), page=int(query.get("page") or 1))
+                          sort=query.get("sort", "downloads"), page=int(query.get("page") or 1), category=category)
         return res
     kind = _kind(query)
     pack_dir, p = _pack()
     res = mods.browse(query.get("q", ""), kind=kind, sort=query.get("sort", "downloads"),
-                      page=int(query.get("page") or 1), **p)
+                      page=int(query.get("page") or 1), category=category, **p)
     installed = mods.installed_project_ids(pack_dir, kind=kind, loader=p["loader"])
     for h in res["hits"]:
         h["installed"] = h["project_id"] in installed
     return res
+
+
+@api("GET", "/api/categories")
+@_guarded
+def get_categories(query, body):
+    kind = str(query.get("kind") or "mod")
+    if kind != "modpack":
+        kind = _kind(query)
+    return {"categories": mods.categories(kind)}
 
 
 @api("POST", "/api/install")
@@ -474,7 +484,8 @@ def post_import_modpack_file(query, stream, length):
 
     def work(progress):
         try:
-            pack = mrpack.install_mrpack_bytes(packs_api.GAME_DIR, path, progress=progress)
+            import curseforge
+            pack = curseforge.install_any(packs_api.GAME_DIR, path, progress=progress)
         finally:
             path.unlink(missing_ok=True)
         packs_api.select(pack["folder"])

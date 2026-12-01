@@ -86,6 +86,7 @@ async function withPage(apiState, fn, viewport) {
     QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/project') return json(PROJECT);
     if (u.pathname === '/api/settings') return json({ parallel: 6 });
+    if (u.pathname === '/api/categories') return json({ categories: [{ name: 'optimization', header: 'categories' }, { name: 'adventure', header: 'categories' }] });
     if (u.pathname === '/api/mod-sets') return json({ sets: ['Performance', 'Shaders'], active: null });
     if (u.pathname === '/api/mod-sets/apply') return json({ sets: ['Performance', 'Shaders'], active: 'Shaders', changed: 1 });
     if (u.pathname === '/api/bulk') return json({ done: 2, skipped: [] });
@@ -600,8 +601,8 @@ const tests = {
         return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ started: true }) });
       });
       await page.getByRole('button', { name: /Choose modpack/ }).click();
-      await page.getByRole('button', { name: 'Import .mrpack' }).waitFor({ timeout: 3000 });
-      await page.locator('input[type=file][accept=".mrpack"]').setInputFiles({ name: 'big.mrpack', mimeType: 'application/zip', buffer: Buffer.from('PK raw bytes') });
+      await page.getByRole('button', { name: 'Import .mrpack / CurseForge zip' }).waitFor({ timeout: 3000 });
+      await page.locator('input[type=file][accept=".mrpack,.zip"]').setInputFiles({ name: 'big.mrpack', mimeType: 'application/zip', buffer: Buffer.from('PK raw bytes') });
       await page.waitForTimeout(300);
       assert.strictEqual(got.length, 1);
       assert.strictEqual(got[0].type, 'application/octet-stream');
@@ -835,6 +836,14 @@ const tests = {
       await page.locator('#modset-select').selectOption('Shaders');
       await page.waitForTimeout(300);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/mod-sets/apply').body, { name: 'Shaders' });
+    });
+  },
+  async 'search can be narrowed to a category'() {
+    await withPage(state(), async (page) => {
+      await page.waitForFunction(() => document.querySelectorAll('#category option').length === 3, null, { timeout: 4000 });
+      await page.locator('#category').selectOption('optimization');
+      await page.waitForTimeout(300);
+      assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).category, 'optimization');
     });
   },
   async 'errors are shown'() {

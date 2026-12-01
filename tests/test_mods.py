@@ -113,6 +113,11 @@ class FakeModrinth:
                     if v["id"] == vid:
                         return 200, {}, json.dumps(v).encode()
             return 404, {}, b"{}"
+        if path == "/v2/tag/category":
+            return 200, {}, json.dumps([{"name": "optimization", "project_type": "mod", "header": "categories"},
+                                        {"name": "fabric", "project_type": "mod", "header": "loaders"},
+                                        {"name": "16x", "project_type": "resourcepack", "header": "resolutions"},
+                                        {"name": "adventure", "project_type": "modpack", "header": "categories"}]).encode()
         if path == "/v2/search":
             facets = json.loads(q["facets"])
             self.searches.append(dict(q, facets=facets))
@@ -286,6 +291,16 @@ class ModsApiTests(unittest.TestCase):
         mods_dir = self.g / "packs" / p["folder"] / "mods"
         self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "lithium.jar"])
         self.assertEqual(self.call("GET", "/api/queue")[1]["items"], [])
+
+    def test_categories_and_category_filter(self):
+        self.select_new()
+        mods._CATEGORIES.clear()
+        self.assertEqual(self.call("GET", "/api/categories", {"kind": "datapack"})[1],
+                         {"categories": [{"name": "optimization", "header": "categories"}]})
+        self.assertEqual([c["name"] for c in self.call("GET", "/api/categories", {"kind": "resourcepack"})[1]["categories"]], ["16x"])
+        self.call("GET", "/api/browse", {"kind": "mod", "q": "", "category": "optimization"})
+        self.assertIn(["categories:optimization"], self.mr.searches[-1]["facets"])
+        mods._CATEGORIES.clear()
 
     def test_mod_sets_save_and_apply(self):
         p = self.select_new()

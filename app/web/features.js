@@ -646,7 +646,7 @@ function openChooser() {
 function renderChooser() {
   const area = $('chooser-area');
   const busy = !!state.busy || !!(state.task && state.task.active);
-  const importInput = filePicker('.mrpack', (f) => { importMrpack(f); closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); });
+  const importInput = filePicker('.mrpack,.zip', (f) => { importMrpack(f); closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); });
   const pick = async (p) => {
     if (p.folder !== selectedFolder) await packAction('/api/packs/select', { folder: p.folder });
     if (!pageError) { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); }
@@ -678,7 +678,7 @@ function renderChooser() {
     el('div', { class: 'chooser-actions' },
       el('button', { class: 'primary', onclick: () => openNewPack(false) }, '+ Create new modpack'),
       el('button', { onclick: () => selectTab('modpack') }, 'Browse modpacks'),
-      el('button', { onclick: () => importInput.click(), title: 'Makes a new modpack from a .mrpack file' }, 'Import .mrpack'), importInput),
+      el('button', { onclick: () => importInput.click(), title: 'Makes a new modpack from a Modrinth .mrpack or a CurseForge modpack .zip' }, 'Import .mrpack / CurseForge zip'), importInput),
     el('h3', {}, 'Your modpacks'),
     rows.length ? el('ul', { id: 'chooser-list' }, ...rows) : el('p', { class: 'muted' }, 'No modpacks yet.'));
 }
@@ -855,3 +855,22 @@ $('modset-delete').addEventListener('click', async () => {
   if (!modSets.active || !confirm(`Delete the mod set "${modSets.active}"? (Your mods stay as they are.)`)) return;
   try { modSets = await call('POST', '/api/mod-sets/delete', { name: modSets.active }); drawModSets(); } catch (e) { showError(e.message); }
 });
+
+// ---------- search categories (Optimization, Adventure, 16x …) ----------
+const categoryCache = {};
+const nice = (t) => t.replace(/-/g, ' ').replace(/\b\w/, (c) => c.toUpperCase());
+async function loadCategories(k) {
+  const sel = $('category');
+  if (sel.dataset.kind === k) return;
+  sel.dataset.kind = k;
+  sel.replaceChildren(el('option', { value: '' }, 'All categories'));
+  try {
+    const cats = categoryCache[k] || (categoryCache[k] = (await call('GET', `/api/categories?kind=${k}`)).categories);
+    if (sel.dataset.kind !== k) return;
+    const groups = {};
+    for (const c of cats) (groups[c.header] = groups[c.header] || []).push(c);
+    for (const [header, list] of Object.entries(groups)) {
+      sel.append(el('optgroup', { label: nice(header || 'Other') }, ...list.map((c) => el('option', { value: c.name }, nice(c.name)))));
+    }
+  } catch (_) { /* search still works without categories */ }
+}

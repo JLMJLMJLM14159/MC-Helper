@@ -315,14 +315,31 @@ def _download_any(file: dict, folder: Path, exts) -> str:
     return name
 
 
+_CATEGORIES: dict = {}
+LOADER_CATEGORIES = {"fabric", "forge", "neoforge", "quilt", "liteloader", "rift", "modloader", "minecraft",
+                     "iris", "optifine", "canvas", "vanilla", "datapack", "bukkit", "paper", "spigot", "velocity"}
+
+
+def categories(kind: str) -> List[dict]:
+    """Modrinth's search categories for this kind, e.g. Optimization, Adventure, 16x."""
+    ptype = "mod" if kind == "datapack" else kind  # data packs use the mod categories
+    if not _CATEGORIES:
+        for c in _api("GET", "/tag/category"):
+            _CATEGORIES.setdefault(c.get("project_type"), []).append({"name": c["name"], "header": c.get("header") or ""})
+    return sorted((c for c in _CATEGORIES.get(ptype, []) if c["name"] not in LOADER_CATEGORIES),
+                  key=lambda c: (c["header"] != "categories", c["header"], c["name"]))
+
+
 def browse(query: str, *, kind: str, mc_version: str, loader: str, sort: str = "downloads",
-           page: int = 1) -> dict:
+           page: int = 1, category: str = "") -> dict:
     """One page of Modrinth results (empty query = most popular)."""
     if kind != "modpack":
         _check_kind(kind)
     sort = sort if sort in SORTS else "downloads"
     page = max(1, int(page))
     facets = [[f"project_type:{kind}"]]
+    if category:
+        facets.append([f"categories:{category}"])
     if kind != "modpack":
         facets.append([f"versions:{mc_version}"])
     if kind == "mod":

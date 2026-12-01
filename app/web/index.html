@@ -314,6 +314,7 @@
         <option value="newest">Newest</option>
         <option value="updated">Recently updated</option>
       </select>
+      <select id="category" aria-label="Category"><option value="">All categories</option></select>
       <button id="search-btn">Search</button>
     </div>
     <ul id="results" style="margin-top: 10px;"></ul>
@@ -774,7 +775,9 @@ async function search(p = 1) {
   const k = kind;
   $('results-note').textContent = 'Loading…';
   try {
+    if (typeof loadCategories === 'function') loadCategories(k);
     const params = new URLSearchParams({ kind: k, q: query, sort: $('sort').value, page: String(p) });
+    if ($('category').dataset.kind === k && $('category').value) params.set('category', $('category').value);
     const res = await call('GET', '/api/browse?' + params);
     if (k !== kind) return;
     const list = $('results');
@@ -818,6 +821,7 @@ function newSearch() { query = $('q').value.trim(); search(1); }
 $('search-btn').addEventListener('click', newSearch);
 $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') newSearch(); });
 $('sort').addEventListener('change', () => search(1));
+$('category').addEventListener('change', () => search(1));
 
 // ---------- log ----------
 let logLines = [];
