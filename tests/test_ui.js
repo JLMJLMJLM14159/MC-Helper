@@ -570,6 +570,22 @@ const tests = {
       await page.getByText('survival.mrpack').waitFor({ timeout: 2000 });
     });
   },
+  async 'import .mrpack sends the raw file'() {
+    await withPage(state(), async (page) => {
+      const got = [];
+      await page.route('**/api/import-modpack-file', (r) => {
+        got.push({ type: r.request().headers()['content-type'], body: r.request().postDataBuffer() });
+        return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ started: true }) });
+      });
+      await page.getByRole('tab', { name: 'Pack', exact: true }).click();
+      await page.getByRole('button', { name: 'Import .mrpack' }).waitFor({ timeout: 3000 });
+      await page.locator('input[type=file][accept=".mrpack"]').setInputFiles({ name: 'big.mrpack', mimeType: 'application/zip', buffer: Buffer.from('PK raw bytes') });
+      await page.waitForTimeout(300);
+      assert.strictEqual(got.length, 1);
+      assert.strictEqual(got[0].type, 'application/octet-stream');
+      assert.strictEqual(got[0].body.toString(), 'PK raw bytes');
+    });
+  },
   async 'skin view uploads with arm style'() {
     await withPage(state(), async (page, posts) => {
       await page.getByRole('button', { name: 'Change skin' }).click();

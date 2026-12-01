@@ -34,6 +34,9 @@ API: Dict[Tuple[str, str], ApiFn] = {}
 STATE_PROVIDERS: list = []
 # Called with the raw query string when the Microsoft sign-in page reports back.
 AUTH_CALLBACK: list = []
+# Raw uploads: (method, path) -> fn(query: dict, stream, length: int) -> (status, json-able).
+# The body isn't read into memory first, so these can be any size.
+RAW_API: Dict[Tuple[str, str], Callable] = {}
 # Access-key lock: fns returning None (allowed) or the reason this copy is locked.
 ACCESS_GATE: list = []
 # Page actions that work while locked: signing in, the log, and entering a key.
@@ -43,6 +46,13 @@ OPEN_PATHS = {"/api/login", "/api/login/complete", "/api/log", "/api/log/clear",
 def api(method: str, path: str):
     def deco(fn: ApiFn) -> ApiFn:
         API[(method, path)] = fn
+        return fn
+    return deco
+
+
+def raw_api(method: str, path: str):
+    def deco(fn):
+        RAW_API[(method, path)] = fn
         return fn
     return deco
 
@@ -202,6 +212,10 @@ class Handler(BaseHTTPRequestHandler):
         path = parts.path
         if not self._guard():
             return
+        raw = RAW_API.get(("POST", path))
+        if raw is not None:
+            self._raw(raw, parts.query)
+            return
         try:
             body = self._body()
         except ValueError:
@@ -236,18 +250,42 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._api("POST", path, parts.query, body)
 
+    def _locked(self, path: str) -> bool:
+        if path not in OPEN_PATHS:
+            for gate in ACCESS_GATE:
+                reason = gate()
+                if reason:
+                    self._json(403, {"error": reason, "locked": True})
+                    return True
+        return False
+
+    def _raw(self, fn, query: str):
+        from urllib.parse import parse_qs
+        # An early answer leaves the body unread, so don't reuse this connection.
+        self.close_connection = True
+        if self._locked(urlsplit(self.path).path):
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length <= 0:
+            self._json(411, {"error": "Nothing was sent"})
+            return
+        try:
+            status, obj = fn({k: v[0] for k, v in parse_qs(query).items()}, self.rfile, length)
+        except Exception as e:  # report, don't crash the server
+            status, obj = 500, {"error": str(e)}
+        self._json(status, obj)
+
     def _api(self, method: str, path: str, query: str, body: bytes = b""):
         from urllib.parse import parse_qs
         fn = API.get((method, path))
         if fn is None:
             self._send(404, b"not found", "text/plain")
             return
-        if path not in OPEN_PATHS:
-            for gate in ACCESS_GATE:
-                reason = gate()
-                if reason:
-                    self._json(403, {"error": reason, "locked": True})
-                    return
+        if self._locked(path):
+            return
         try:
             data = json.loads(body) if body else {}
             q = {k: v[0] for k, v in parse_qs(query).items()}

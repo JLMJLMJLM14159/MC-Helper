@@ -235,6 +235,52 @@ class ExportImportTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (d / "mods").iterdir()), ["handmade.jar", "sodium-1.jar"])
         self.assertEqual((d / "config" / "sodium.json").read_text(), '{"x": 1}')
 
+    def test_import_from_a_file_on_disk(self):
+        f = self.g.parent / "upload.mrpack"
+        f.write_bytes(mrpack.export_pack(self.g, self.folder))
+        pack = mrpack.install_mrpack_bytes(self.g, f)
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual(sorted(p.name for p in (d / "mods").iterdir()), ["handmade.jar", "sodium-1.jar"])
+        f.unlink()  # the zip was closed (matters on Windows)
+        bad = self.g.parent / "bad.mrpack"
+        bad.write_bytes(b"not a zip")
+        with self.assertRaises(mrpack.mods.ModError):
+            mrpack.install_mrpack_bytes(self.g, bad)
+
+    def test_streamed_upload_route(self):
+        import http.client, threading, server, mods_api, packs_api, tasks
+        from helpers import relay as relay_mod
+        packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"
+        mods_api.RUN = lambda fn: fn()
+        mods_api.UPLOADS = self.g.parent / "uploads"
+        tasks.finish()
+        srv = server.make_server(port=0, relay_obj=relay_mod.Relay())
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+
+        def post(body):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("POST", "/api/import-modpack-file", body=body,
+                         headers={"Host": f"127.0.0.1:{port}", "X-MC-Helper": "1", "Content-Type": "application/octet-stream"})
+            res = conn.getresponse()
+            return res.status, res.read()
+        try:
+            data = mrpack.export_pack(self.g, self.folder)
+            self.assertEqual(post(data)[0], 200)
+            self.assertEqual(tasks.snapshot()["error"], None)
+            self.assertEqual(len(packs.list_packs(self.g)), 2)
+            self.assertEqual(list(mods_api.UPLOADS.iterdir()), [])  # temp file cleaned up
+            self.assertEqual(post(b"junk")[0], 200)
+            self.assertIn("valid", tasks.snapshot()["error"])
+            self.assertEqual(list(mods_api.UPLOADS.iterdir()), [])
+            self.assertEqual(post(b"")[0], 411)
+            tasks.start("busy", 1)
+            self.assertEqual(post(data)[0], 409)
+            tasks.finish()
+            self.assertEqual(list(mods_api.UPLOADS.iterdir()), [])
+        finally:
+            srv.shutdown()
+
     def test_import_route_and_export_route(self):
         import base64, server, mods_api, packs_api, tasks
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"

@@ -22,8 +22,8 @@ OTHER_LOADERS = {"quilt-loader": "Quilt"}
 # Modrinth only allows modpack downloads from these hosts.
 ALLOWED_HOSTS = {"cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"}
 RESERVED = {"pack.json", "pack.json.part"}  # MC Helper's own files in a pack folder
-MAX_FILE_BYTES = 1024 ** 3          # 1 GB per file
-MAX_TOTAL_BYTES = 8 * 1024 ** 3     # 8 GB per modpack
+MAX_FILE_BYTES = 4 * 1024 ** 3      # 4 GB per file
+MAX_TOTAL_BYTES = 64 * 1024 ** 3    # 64 GB per modpack
 
 
 def _safe_rel(path: str) -> Optional[PurePosixPath]:
@@ -87,15 +87,27 @@ def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
                                         "version_number": version.get("version_number")})
 
 
-def parse(data: bytes) -> dict:
-    """Open and check a .mrpack: loader, Minecraft version, files to download (paths checked),
-    override entries (paths checked) and size limits. Creates nothing."""
+def parse(data) -> dict:
+    """Open and check a .mrpack (bytes, or the path of a file on disk): loader, Minecraft
+    version, files to download (paths checked), override entries (paths checked) and size
+    limits. Creates nothing."""
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = zipfile.ZipFile(data if isinstance(data, (str, Path)) else io.BytesIO(data))
+    except (zipfile.BadZipFile, OSError, ValueError):
+        raise mods.ModError("That isn't a valid Modrinth modpack file")
+    try:
         index = json.loads(z.read("modrinth.index.json"))
     except (zipfile.BadZipFile, KeyError, ValueError):
+        z.close()
         raise mods.ModError("That isn't a valid Modrinth modpack file")
+    try:
+        return _check(z, index)
+    except BaseException:
+        z.close()
+        raise
 
+
+def _check(z: zipfile.ZipFile, index: dict) -> dict:
     deps = index.get("dependencies", {})
     mc = deps.get("minecraft")
     loader = next((LOADER_DEPS[k] for k in LOADER_DEPS if k in deps), None)
@@ -139,22 +151,34 @@ def fetch_file(f: dict) -> bytes:
     return content
 
 
-def override_items(parsed: dict):
-    """(relative path, content) for overrides, client-overrides last so they win."""
-    z = parsed["zip"]
+def _override_names(parsed: dict):
+    """(relative path, zip entry name) for overrides, client-overrides last so they win."""
     for prefix in ("overrides/", "client-overrides/"):
         for n in parsed["override_names"]:
             if n.startswith(prefix):
-                yield n[len(prefix):], z.read(n)
+                yield n[len(prefix):], n
 
 
-def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = None, progress=None,
+def override_items(parsed: dict):
+    """(relative path, content) for overrides, client-overrides last so they win."""
+    for rel, n in _override_names(parsed):
+        yield rel, parsed["zip"].read(n)
+
+
+def install_mrpack_bytes(game_dir: Path, data, title: Optional[str] = None, progress=None,
                          source: Optional[dict] = None) -> dict:
     """Install a .mrpack file's contents as a new pack (also used for 'Import .mrpack').
 
     The pack remembers which files came from the modpack (pack.json "modpack"), so they
     show as locked; `source` is the Modrinth project/version it came from, if any."""
     parsed = parse(data)
+    try:
+        return _install(game_dir, parsed, title, progress, source)
+    finally:
+        parsed["zip"].close()
+
+
+def _install(game_dir: Path, parsed: dict, title, progress, source) -> dict:
     index, mc, loader, loader_version = parsed["index"], parsed["mc"], parsed["loader"], parsed["loader_version"]
     files = parsed["files"]
     name = packs._check_name(title or index.get("name") or "Modpack")
@@ -175,11 +199,15 @@ def install_mrpack_bytes(game_dir: Path, data: bytes, title: Optional[str] = Non
             link_files[_safe_rel(f["path"]).as_posix()] = hashlib.sha1(content).hexdigest()
             if progress:
                 progress(f"Downloading {dest.name}", i, len(files))
-        for rel, content in override_items(parsed):
+        for rel, entry in _override_names(parsed):
             dest = _target(pack_dir, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(content)
-            link_overrides[_safe_rel(rel).as_posix()] = hashlib.sha1(content).hexdigest()
+            sha = hashlib.sha1()
+            with parsed["zip"].open(entry) as src, open(dest, "wb") as out:
+                for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                    sha.update(chunk)
+                    out.write(chunk)
+            link_overrides[_safe_rel(rel).as_posix()] = sha.hexdigest()
         (pack_dir / "mods").mkdir(exist_ok=True)
         folder = packs._unique_folder(game_dir, name)
         src = source or {}

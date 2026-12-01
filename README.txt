@@ -102,7 +102,7 @@ MANAGING A MODPACK (the Pack tab)
   overwrites), delete (moved to game\deleted-worlds).
 - Screenshots, and the multiplayer server list (close Minecraft first).
 - Export .mrpack (saved in the exports folder) to share or upload to
-  Modrinth; Import .mrpack to make a modpack from a file.
+  Modrinth; Import .mrpack to make a modpack from a file (any size).
 
 MODS
 ----

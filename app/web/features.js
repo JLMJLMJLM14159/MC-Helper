@@ -351,7 +351,7 @@ async function renderPackTab() {
   const iconInput = filePicker('image/png', async (f) => {
     try { await call('POST', '/api/pack-icon', { png_b64: await readFileB64(f) }); renderPackTab(); } catch (e) { showError(e.message); }
   });
-  const importInput = filePicker('.mrpack', async (f) => contentAction('POST', '/api/import-modpack', { mrpack_b64: await readFileB64(f) }));
+  const importInput = filePicker('.mrpack', (f) => importMrpack(f));
   const exportNote = el('span', { class: 'muted', style: 'font-size: 13px;' });
   const exportBtn = el('button', {}, 'Export .mrpack');
   exportBtn.addEventListener('click', async () => {
@@ -579,3 +579,16 @@ loadParallel();
 loadPacks();
 poll();
 setInterval(poll, 1000);
+
+// Sends the .mrpack file as-is (no size limit); the helper saves it to disk, then installs it.
+async function importMrpack(file) {
+  pageError = null;
+  try {
+    const res = await fetch('/api/import-modpack-file', {
+      method: 'POST', headers: { 'X-MC-Helper': '1', 'Content-Type': 'application/octet-stream' }, body: file });
+    let data = {};
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  } catch (e) { showError(e.message); }
+  poll();
+}

@@ -2,12 +2,14 @@
 
 Installs and updates run in the background as one `tasks` task the page polls."""
 import threading
+import uuid
 
 import mods
 import relay
 import packs_api
 import tasks
-from server import api, STATE_PROVIDERS
+import config
+from server import api, raw_api, STATE_PROVIDERS
 
 RUN = lambda fn: threading.Thread(target=fn, daemon=True).start()  # noqa: E731  (replaced in tests)
 
@@ -30,6 +32,7 @@ FOLDERS_YOU_CAN_OPEN = {"new-world-datapacks", "resourcepacks", "shaderpacks", "
 _lock = threading.Lock()  # quick operations (list, remove) one at a time
 
 BUSY = "Another download is still running"
+UPLOADS = config.ROOT / "uploads"  # imported .mrpack files, deleted once installed
 
 
 def _pack():
@@ -267,6 +270,39 @@ def post_import_modpack(query, body):
         pack = mrpack.install_mrpack_bytes(packs_api.GAME_DIR, data, progress=progress)
         packs_api.select(pack["folder"])
     return _background("Importing the modpack…", work)
+
+
+@raw_api("POST", "/api/import-modpack-file")
+def post_import_modpack_file(query, stream, length):
+    """The .mrpack file itself as the request body, saved to disk as it arrives."""
+    import mrpack
+    if tasks.TASK.get("active"):
+        return 409, {"error": BUSY}
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    path = UPLOADS / f"import-{uuid.uuid4().hex[:8]}.mrpack"
+    try:
+        left = length
+        with open(path, "wb") as out:
+            while left > 0:
+                chunk = stream.read(min(left, 1024 * 1024))
+                if not chunk:
+                    raise ValueError("The upload stopped part-way — try again")
+                out.write(chunk)
+                left -= len(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+    def work(progress):
+        try:
+            pack = mrpack.install_mrpack_bytes(packs_api.GAME_DIR, path, progress=progress)
+        finally:
+            path.unlink(missing_ok=True)
+        packs_api.select(pack["folder"])
+    status, obj = _background("Importing the modpack…", work)
+    if status != 200:
+        path.unlink(missing_ok=True)
+    return status, obj
 
 
 @api("GET", "/api/modpack-info")
