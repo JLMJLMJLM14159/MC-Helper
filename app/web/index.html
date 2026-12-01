@@ -96,6 +96,9 @@
   li.mod.off { opacity: .55; }
   li.section-head { font-weight: 600; padding: 10px 0 4px; border-top: 1px solid var(--line); margin-top: 6px; }
   li.section-head:first-child { border-top: 0; margin-top: 0; }
+  .mp-toggle { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; }
+  .mp-toggle .caret { display: inline-block; width: 1em; transition: transform .15s; }
+  .mp-toggle[aria-expanded=true] .caret { transform: rotate(90deg); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
   #details .body { line-height: 1.6; overflow-wrap: anywhere; }
@@ -635,8 +638,17 @@ function renderInstalled(items, k) {
   const locked = items.filter((m) => m.locked);
   const mine = items.filter((m) => !m.locked);
   if (locked.length && modpackInfo && modpackInfo.linked) {
-    list.append(modpackHeader());
-    for (const m of locked) list.append(installedRow(m, k));
+    // The modpack's own content is a dropdown (collapsed by default, remembered per pack).
+    const key = `mch-mp-open-${state.pack ? state.pack.folder : ''}-${k}`;
+    let open = false;
+    try { open = localStorage.getItem(key) === '1'; } catch (_) { /* private window etc. */ }
+    const rows = locked.map((m) => installedRow(m, k));
+    rows.forEach((r) => { r.hidden = !open; });
+    list.append(modpackHeader(locked.length, open, (now) => {
+      rows.forEach((r) => { r.hidden = !now; });
+      try { localStorage.setItem(key, now ? '1' : '0'); } catch (_) { /* fine */ }
+    }));
+    for (const r of rows) list.append(r);
     list.append(el('li', { class: 'section-head' }, 'Added by you'));
     if (!mine.length) list.append(el('li', { class: 'muted', style: 'padding: 6px 0;' }, 'Nothing added yet — browse below.'));
   }

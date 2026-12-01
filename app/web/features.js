@@ -222,9 +222,18 @@ async function loadModpackInfo() {
   try { modpackInfo = await call('GET', '/api/modpack-info'); } catch (_) { modpackInfo = null; }
 }
 
-function modpackHeader() {
+function modpackHeader(count, open, onToggle) {
   const mp = modpackInfo;
   const head = el('li', { class: 'section-head' });
+  const toggle = el('button', { class: 'mp-toggle', 'aria-expanded': String(!!open) },
+    el('span', { class: 'caret', 'aria-hidden': 'true' }, '▸'),
+    `From the modpack · ${mp.title}${mp.version_number ? ' ' + mp.version_number : ''} 🔒`,
+    el('span', { class: 'muted', style: 'font-weight: 400;' }, ` · ${count} ${count === 1 ? 'file' : 'files'}`));
+  toggle.addEventListener('click', () => {
+    const now = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(now));
+    onToggle(now);
+  });
   const controls = el('div', { class: 'row', style: 'margin-top: 6px;' });
   const picker = el('div', { class: 'row', style: 'margin-top: 6px;', hidden: '' });
   if (mp.can_update) {
@@ -250,7 +259,7 @@ function modpackHeader() {
     try { await call('POST', '/api/modpack/unlink'); } catch (e) { showError(e.message); }
     loadMods();
   } }, 'Unlink'));
-  head.append(el('div', {}, `From the modpack · ${mp.title}${mp.version_number ? ' ' + mp.version_number : ''} 🔒`), controls, picker);
+  head.append(toggle, controls, picker);
   return head;
 }
 

@@ -590,6 +590,7 @@ const tests = {
       await withPage(state(), async (page, posts) => {
         await page.getByText('From the modpack · Fab Opt 1.0').waitFor({ timeout: 3000 });
         await page.getByText('Added by you').waitFor({ timeout: 2000 });
+        await page.getByRole('button', { name: /From the modpack/ }).click();  // open the dropdown
         const locked = page.locator('#mods li', { hasText: 'Sodium' });
         assert.strictEqual(await locked.getByRole('button', { name: 'Remove' }).count(), 0, 'no Remove on modpack mods');
         assert.ok(await locked.getByText('🔒').isVisible());
@@ -696,6 +697,26 @@ const tests = {
       setState(state({ task: { seq: 2, active: false, label: 'Installed Sodium', done: 1, total: 2, error: null, stopped: true } }));
       await page.getByText('Stopped.').waitFor({ timeout: 3000 });
     });
+  },
+  async 'modpack mods are a collapsed dropdown, remembered per pack'() {
+    MODPACK_INFO = { linked: true, title: 'Fab Opt', version_id: 'fo-1', version_number: '1.0', project_id: 'fo', can_update: true, files: 1 };
+    MODS.mods[0].locked = true;
+    try {
+      await withPage(state(), async (page) => {
+        const toggle = page.getByRole('button', { name: /From the modpack/ });
+        await toggle.waitFor({ timeout: 3000 });
+        assert.strictEqual(await toggle.getAttribute('aria-expanded'), 'false');
+        assert.ok(await page.getByText('1 file', { exact: false }).first().isVisible(), 'shows how many');
+        assert.ok(await page.locator('#mods li', { hasText: 'Sodium' }).isHidden(), 'collapsed by default');
+        assert.ok(await page.locator('#mods li', { hasText: 'handmade.jar' }).isVisible(), 'your mods are right there');
+        await toggle.click();
+        assert.ok(await page.locator('#mods li', { hasText: 'Sodium' }).isVisible());
+        assert.strictEqual(await toggle.getAttribute('aria-expanded'), 'true');
+        await page.reload();
+        await page.getByRole('button', { name: /From the modpack/ }).waitFor({ timeout: 3000 });
+        await page.locator('#mods li', { hasText: 'Sodium' }).waitFor({ timeout: 3000 });  // stayed open
+      });
+    } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; }
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
