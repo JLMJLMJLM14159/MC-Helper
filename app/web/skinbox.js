@@ -180,7 +180,16 @@
         const ck = this.cape.width / 64;
         const tilt = { pivot: [0, 24, -2.5], angle: 0.18 + (this.walk ? Math.abs(swing) * 0.4 : 0) };  // swings out behind
         const capeFaces = { size: [10, 16, 1], uv: [0, 0] };
+        const first = quads.length;
         box(this.cape, ck, capeFaces.size, capeFaces.uv, [0, 16, -2.5], null, 0, 0, tilt);
+        // Like Minecraft (which turns the cape round): the texture's front (1,1) is the outside,
+        // seen from behind; its back (12,1) is the inside, against the player.
+        for (let i = first; i < quads.length; i++) {
+          const q = quads[i];
+          if (q.src[1] !== 1 * ck) continue;
+          if (q.src[0] === 1 * ck) q.src[0] = 12 * ck;
+          else if (q.src[0] === 12 * ck) q.src[0] = 1 * ck;
+        }
       }
 
       quads.sort((a, b) => a.depth - b.depth);
