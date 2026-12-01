@@ -131,10 +131,16 @@ MODS
 - If Minecraft crashes, the left column shows what the crash report says and
   which mod it names, with a button to turn that mod off.
 
-SKIN
-----
-"Change skin" next to your name: upload a 64x64 PNG (classic or slim arms)
-or reset to the default skin.
+ACCOUNT, SKIN AND CAPE
+----------------------
+The Account tab (or "Skin & cape" at the top left) shows who's signed in, the
+other accounts on this computer (switch / remove / add another), and:
+- Skin: a preview of your skin; upload a new 64x64 PNG (classic or slim arms)
+  or reset to the default.
+- Cape: a preview of every cape your account owns; click one to wear it, or
+  "No cape".
+Skins and capes change your account everywhere (every modpack, other
+launchers, servers). Java Edition only.
 
 SLOW DOWNLOADS
 --------------

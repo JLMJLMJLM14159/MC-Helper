@@ -53,7 +53,17 @@ def current() -> dict:
     return {"name": p.get("name"),
             "skin_url": (active or {}).get("url", "").replace("http://", "https://", 1) or None,
             "variant": (active or {}).get("variant", "CLASSIC").lower(),
-            "capes": [{"alias": c.get("alias"), "active": c.get("state") == "ACTIVE"} for c in p.get("capes", [])]}
+            "capes": [{"id": c.get("id"), "alias": c.get("alias"), "active": c.get("state") == "ACTIVE",
+                       "url": (c.get("url") or "").replace("http://", "https://", 1) or None}
+                      for c in p.get("capes", [])]}
+
+
+def set_cape(cape_id) -> None:
+    """Wear one of the account's capes (by id), or none (None)."""
+    if cape_id:
+        _call("PUT", PROFILE + "/capes/active", json.dumps({"capeId": str(cape_id)}).encode(), "application/json")
+    else:
+        _call("DELETE", PROFILE + "/capes/active")
 
 
 def _png_size(png: bytes):

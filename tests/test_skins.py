@@ -30,11 +30,12 @@ class SkinTests(GameTestBase):
 
     def test_current_skin(self):
         body = json.dumps({"name": "Steve", "skins": [{"url": "http://textures.minecraft.net/texture/abc", "variant": "SLIM", "state": "ACTIVE"}],
-                           "capes": [{"alias": "Migrator", "url": "http://textures.minecraft.net/texture/cape", "state": "INACTIVE"}]}).encode()
+                           "capes": [{"id": "c1", "alias": "Migrator", "url": "http://textures.minecraft.net/texture/cape", "state": "INACTIVE"}]}).encode()
         with FakeWorker({PROFILE: (200, body)}) as w:
             s = skins.current()
         self.assertEqual(s, {"name": "Steve", "skin_url": "https://textures.minecraft.net/texture/abc", "variant": "slim",
-                             "capes": [{"alias": "Migrator", "active": False}]})
+                             "capes": [{"id": "c1", "alias": "Migrator", "active": False,
+                                        "url": "https://textures.minecraft.net/texture/cape"}]})
         self.assertEqual(w.seen[0]["headers"]["Authorization"].split()[0], "Bearer")
 
     def test_upload_multipart_and_validation(self):
@@ -56,6 +57,15 @@ class SkinTests(GameTestBase):
         with FakeWorker({PROFILE + "/skins/active": (200, b"{}")}) as w:
             skins.reset()
         self.assertEqual(w.seen[0]["method"], "DELETE")
+
+    def test_wear_or_hide_a_cape(self):
+        with FakeWorker({PROFILE + "/capes/active": (200, b"{}")}) as w:
+            skins.set_cape("c1")
+            skins.set_cape(None)
+        put, delete = w.seen
+        self.assertEqual((put["method"], json.loads(base64.b64decode(put["body_b64"]))), ("PUT", {"capeId": "c1"}))
+        self.assertEqual(put["headers"]["Content-Type"], "application/json")
+        self.assertEqual(delete["method"], "DELETE")
 
     def test_needs_sign_in(self):
         import config

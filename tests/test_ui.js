@@ -114,7 +114,12 @@ async function withPage(apiState, fn, viewport) {
     if (u.pathname === '/api/screenshots') return json({ shots: [{ file: '2026-11-29_20.00.00.png', size: 100, taken: '2026-11-29T20:00:00' }] });
     if (u.pathname === '/api/screenshot') return json({ png_b64: 'iVBORw0KGgo=' });
     if (u.pathname === '/api/servers' && req.method() === 'GET') return json({ servers: [{ index: 0, name: 'Hypixel', ip: 'mc.hypixel.net' }] });
-    if (u.pathname === '/api/skin' && req.method() === 'GET') return json({ name: 'Steve', skin_url: null, variant: 'classic', capes: [] });
+    if (u.pathname === '/api/skin' && req.method() === 'GET') return json({ name: 'Steve', skin_url: null, variant: 'classic', capes: [
+      { id: 'c1', alias: 'Migrator', active: true, url: 'https://textures.minecraft.net/texture/mig' },
+      { id: 'c2', alias: 'Vanilla', active: false, url: 'https://textures.minecraft.net/texture/van' }] });
+    if (u.pathname === '/api/cape') return json({ name: 'Steve', skin_url: null, variant: 'classic', capes: [
+      { id: 'c1', alias: 'Migrator', active: false, url: 'https://textures.minecraft.net/texture/mig' },
+      { id: 'c2', alias: 'Vanilla', active: true, url: 'https://textures.minecraft.net/texture/van' }] });
     if (u.pathname === '/api/export-modpack') return json({ path: '/x/exports/survival.mrpack', file: 'survival.mrpack' });
     if (u.pathname === '/api/log') {
       return json({ lines: u.searchParams.get('after') === '0' ? LOG_LINES : [] });
@@ -612,10 +617,12 @@ const tests = {
       assert.strictEqual(got[0].body.toString(), 'PK raw bytes');
     });
   },
-  async 'skin view uploads with arm style'() {
+  async 'account tab: skin upload with arm style'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('button', { name: 'Change skin' }).click();
-      await page.getByText('Current skin').waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: 'Skin & cape' }).click();
+      await page.getByRole('heading', { name: 'Upload a new skin' }).waitFor({ timeout: 3000 });
+      assert.strictEqual(await page.getByRole('tab', { name: 'Account' }).getAttribute('aria-selected'), 'true');
+      await page.getByText('Accounts on this computer').waitFor({ timeout: 2000 });
       await page.locator('#skin-file').setInputFiles({ name: 'skin.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') });
       await page.locator('#skin-slim').check();
       await page.getByRole('button', { name: 'Upload skin' }).click();
@@ -623,6 +630,22 @@ const tests = {
       const body = posts.find((p) => p.path === '/api/skin').body;
       assert.strictEqual(body.variant, 'slim');
       assert.strictEqual(body.png_b64, Buffer.from('89504e470d0a1a0a', 'hex').toString('base64'));
+    });
+  },
+  async 'account tab: capes with previews, wear one or none'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('tab', { name: 'Account' }).click();
+      await page.getByRole('tab', { name: 'Cape (2)' }).click();
+      await page.getByText('Wearing: Migrator').waitFor({ timeout: 3000 });
+      const van = page.locator('.cape-card', { hasText: 'Vanilla' });
+      assert.ok((await van.locator('.cape-front').getAttribute('style')).includes('/icon?u=https%3A%2F%2Ftextures.minecraft.net%2Ftexture%2Fvan'), 'preview of the cape texture');
+      assert.strictEqual(await page.locator('.cape-card', { hasText: 'Migrator' }).getAttribute('aria-pressed'), 'true');
+      await van.click();
+      await page.getByText('Wearing: Vanilla').waitFor({ timeout: 3000 });
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/cape').body, { id: 'c2' });
+      await page.locator('.cape-card', { hasText: 'No cape' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/cape').at(-1).body, { id: null });
     });
   },
   async 'modpack content is a separate locked section'() {
@@ -932,7 +955,7 @@ const tests = {
   },
   async 'switch account: saved accounts, expired one asks Microsoft, or a new email'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('button', { name: 'Switch account / sign in again' }).click();
+      await page.getByRole('button', { name: 'Switch account' }).click();
       await page.getByRole('button', { name: /Use Steve again/ }).waitFor({ timeout: 3000 });
       assert.ok(await page.locator('#email').isHidden(), 'no email box until you ask for one');
       await page.getByRole('button', { name: /Use Alex/ }).click();
@@ -940,7 +963,7 @@ const tests = {
       assert.strictEqual(await page.locator('#email').inputValue(), 'alex@example.com', 'email filled in');
       assert.ok(await page.locator('#email').isVisible());
       await page.getByRole('button', { name: 'Cancel' }).click();
-      await page.getByRole('button', { name: 'Switch account / sign in again' }).click();
+      await page.getByRole('button', { name: 'Switch account' }).click();
       await page.getByRole('button', { name: 'Use a different email…' }).click();
       assert.strictEqual(await page.locator('#email').inputValue(), '');
       await page.getByRole('button', { name: /Use Steve again/ }).click();

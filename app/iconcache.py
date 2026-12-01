@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import relay
 
-HOSTS = {"cdn.modrinth.com"}
+HOSTS = {"cdn.modrinth.com", "textures.minecraft.net"}  # mod icons; skins and capes
 MAX_BYTES = 2 * 1024 * 1024
 MAX_FETCHING = 3
 _dir: list = [None]

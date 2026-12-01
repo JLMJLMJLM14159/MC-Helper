@@ -546,6 +546,18 @@ def post_skin_reset(query, body):
         return 400, {"error": str(e)}
 
 
+@api("POST", "/api/cape")
+def post_cape(query, body):
+    import skins
+    try:
+        cape = body.get("id") or None
+        skins.set_cape(cape)
+        logbuf.add("helper", "Cape changed" if cape else "Cape hidden")
+        return 200, skins.current()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
 @api("GET", "/api/crash")
 def get_crash(query, body):
     return 200, {"crash": STATE.get("crash"), "text": crash_report_text()}

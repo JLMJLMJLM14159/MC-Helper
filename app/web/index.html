@@ -143,6 +143,21 @@
   #elsewhere-area li { margin: 10px 0; }
   .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
+  #account { flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 4px 12px; border-radius: 999px; }
+  .acct-head { display: flex; gap: 14px; align-items: center; margin: 6px 0 12px; }
+  .acct-head canvas, .skin-front { image-rendering: pixelated; }
+  .acct-list { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; max-width: 560px; }
+  .acct-list li { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .subtabs { display: flex; gap: 6px; margin: 14px 0 10px; }
+  .subtabs button[aria-selected="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .cape-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+  .cape-card { display: grid; justify-items: center; gap: 6px; padding: 10px; border-radius: 12px; text-align: center; }
+  .cape-card[aria-pressed="true"] { border: 2px solid var(--accent); }
+  .cape-front { width: 60px; height: 96px; border-radius: 3px; background-repeat: no-repeat; image-rendering: pixelated;
+    background-size: 640% 200%; background-position: 1.852% 6.25%; background-color: var(--line); }
+  .cape-none { display: grid; place-items: center; color: var(--muted); font-size: 28px; }
   .account-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
   .account-list li { display: flex; gap: 6px; align-items: stretch; }
   .account-list .use { flex: 1; display: grid; text-align: left; padding: 8px 12px; border-radius: 10px; }
@@ -274,6 +289,7 @@
       <button role="tab" data-kind="shader">Shaders</button>
       <button role="tab" data-kind="datapack">Data packs</button>
       <button role="tab" data-kind="pack">Pack</button>
+      <button role="tab" data-kind="account">Account</button>
       <button role="tab" data-kind="log">Log</button>
     </div>
     <div id="details" hidden></div>
@@ -302,6 +318,7 @@
       </div>
     </div>
     <div id="pack-area" hidden></div>
+    <div id="account-area" hidden></div>
     <div id="log-area" hidden>
       <p id="dl-totals" class="muted" style="margin: 0 0 8px; font-size: 13px;"></p>
       <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
@@ -418,7 +435,8 @@ function el(tag, attrs = {}, ...children) {
 
 // Modrinth icons come from MC Helper's saved copies when it has them (see iconcache.py).
 function iconSrc(url) {
-  return url && url.startsWith('https://cdn.modrinth.com/') ? `/icon?u=${encodeURIComponent(url)}` : url;
+  return url && (url.startsWith('https://cdn.modrinth.com/') || url.startsWith('https://textures.minecraft.net/'))
+    ? `/icon?u=${encodeURIComponent(url)}` : url;
 }
 function icon(url) {
   return url ? el('img', { src: iconSrc(url), alt: '', loading: 'lazy' }) : el('div', { class: 'ph' });
@@ -452,9 +470,12 @@ function render() {
   const acc = $('account');
   acc.replaceChildren();
   if (state.account) {
-    acc.append(el('span', {}, 'Signed in: ', el('b', {}, state.account.username)), ' ',
-      el('button', { class: 'link', onclick: () => { showSignin = true; render(); loadAccounts(); } }, 'Switch account / sign in again'), ' · ',
-      el('button', { class: 'link', onclick: () => openSkin() }, 'Change skin'));
+    acc.append(el('span', {}, 'Signed in: ', el('b', {}, state.account.username)),
+      el('div', { class: 'pills' },
+        el('button', { class: 'pill', onclick: () => { showSignin = true; render(); loadAccounts(); } },
+          el('span', { 'aria-hidden': 'true' }, '⇄'), ' Switch account'),
+        el('button', { class: 'pill', onclick: () => openAccount('skin') },
+          el('span', { 'aria-hidden': 'true' }, '👕'), ' Skin & cape')));
   }
   const wasHidden = $('signin').hidden;
   $('signin').hidden = !(showSignin || !state.account);
@@ -692,7 +713,7 @@ $('play').addEventListener('click', async () => {
 });
 
 // ---------- content tabs ----------
-const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks', log: 'Log', pack: 'Pack' };
+const KIND_TITLES = { mod: 'Mods', resourcepack: 'Resource packs', shader: 'Shaders', datapack: 'Data packs', modpack: 'Modpacks', log: 'Log', pack: 'Pack', account: 'Account' };
 let kind = 'mod';
 let page = 1;
 let query = '';
@@ -725,9 +746,11 @@ function selectTab(k) {
   $('modpack-bar').hidden = k !== 'modpack';
   $('log-area').hidden = k !== 'log';
   $('pack-area').hidden = k !== 'pack';
-  $('browse-area').hidden = k === 'log' || k === 'pack';
+  $('account-area').hidden = k !== 'account';
+  $('browse-area').hidden = k === 'log' || k === 'pack' || k === 'account';
   if (k === 'log') { $('shader-banner').hidden = true; renderLog(); loadDownloadTotals(); return; }
   if (k === 'pack') { $('shader-banner').hidden = true; renderPackTab(); return; }
+  if (k === 'account') { $('shader-banner').hidden = true; renderAccountTab(); return; }
   if (k !== 'mod') $('warnings').hidden = true;
   page = 1;
   refreshContent();
@@ -736,6 +759,7 @@ document.querySelectorAll('[role=tab]').forEach((t) => t.addEventListener('click
 
 function refreshContent() {
   if (kind === 'pack') { renderPackTab(); return; }
+  if (kind === 'account') return;
   if (kind === 'log') return;
   if (!state.extension_connected) return;
   if (kind === 'modpack') { $('shader-banner').hidden = true; search(page); return; }

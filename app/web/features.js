@@ -486,13 +486,96 @@ async function loadServers() {
   } catch (e) { $('pk-servers').replaceChildren(el('li', { class: 'muted' }, e.message)); }
 }
 
-// ---------- skin ----------
-async function openSkin() {
-  const area = $('skin-area');
-  area.replaceChildren(el('button', { onclick: closeOverlays }, '← Back'), el('p', { class: 'muted' }, 'Loading your skin…'));
-  showOverlay('skin-area');
-  let skin = null;
-  try { skin = await call('GET', '/api/skin'); } catch (e) { area.append(el('p', { class: 'banner err' }, e.message)); return; }
+// ---------- account tab: who's signed in, switch account, skin and cape ----------
+let accountSub = 'skin';
+let skinInfo = null;
+
+function openAccount(sub) {
+  if (sub) accountSub = sub;
+  selectTab('account');
+}
+const openSkin = () => openAccount('skin');  // (older callers)
+
+// The front of a player, drawn from a skin texture (64×64, or old 64×32).
+function skinFront(src, slim, scale = 6) {
+  const c = el('canvas', { class: 'skin-front', width: 16 * scale, height: 32 * scale, role: 'img', 'aria-label': 'Your skin' });
+  const img = new Image();
+  img.onload = () => {
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    const old = img.height === img.width / 2;
+    const k = img.width / 64;  // HD skins
+    const part = (sx, sy, w, h, dx, dy, flip) => {
+      if (!w) return;
+      g.save();
+      if (flip) { g.translate((dx + w) * scale, dy * scale); g.scale(-1, 1); g.drawImage(img, sx * k, sy * k, w * k, h * k, 0, 0, w * scale, h * scale); }
+      else g.drawImage(img, sx * k, sy * k, w * k, h * k, dx * scale, dy * scale, w * scale, h * scale);
+      g.restore();
+    };
+    const aw = slim ? 3 : 4;
+    part(8, 8, 8, 8, 4, 0); part(40, 8, 8, 8, 4, 0);                  // head + hat
+    part(20, 20, 8, 12, 4, 8);                                         // body
+    part(44, 20, aw, 12, 4 - aw, 8);                                   // right arm
+    part(4, 20, 4, 12, 4, 20);                                         // right leg
+    if (old) { part(44, 20, aw, 12, 12, 8, true); part(4, 20, 4, 12, 8, 20, true); }
+    else {
+      part(36, 52, aw, 12, 12, 8); part(20, 52, 4, 12, 8, 20);           // left arm, left leg
+      part(20, 36, 8, 12, 4, 8); part(44, 36, aw, 12, 4 - aw, 8);       // jacket, right sleeve
+      part(52, 52, aw, 12, 12, 8); part(4, 36, 4, 12, 4, 20); part(4, 52, 4, 12, 8, 20);  // left sleeve, trousers
+    }
+  };
+  img.src = src;
+  return c;
+}
+
+function capeFront(url) {
+  return el('div', { class: 'cape-front', style: `background-image: url("${iconSrc(url)}")` });
+}
+
+async function renderAccountTab() {
+  const area = $('account-area');
+  const a = state.account;
+  if (!a) {
+    area.replaceChildren(el('h2', {}, 'Account'), el('p', { class: 'muted' }, 'Not signed in — sign in on the left.'));
+    return;
+  }
+  area.replaceChildren(el('h2', {}, 'Account'), el('p', { class: 'muted' }, 'Loading…'));
+  try { skinInfo = await call('GET', '/api/skin'); } catch (e) { skinInfo = { error: e.message }; }
+  if (kind !== 'account') return;
+  if (!knownAccounts.length) { try { knownAccounts = (await call('GET', '/api/accounts')).accounts; } catch (_) {} }
+  drawAccountTab();
+}
+
+function drawAccountTab() {
+  const area = $('account-area');
+  const a = state.account || {};
+  const sk = skinInfo || {};
+  const face = sk.skin_url ? skinFront(iconSrc(sk.skin_url), sk.variant === 'slim', 2) : el('div', { class: 'ph', style: 'width: 32px; height: 64px;' });
+  const others = knownAccounts.filter((x) => !x.current);
+  const head = el('div', { class: 'acct-head' }, face,
+    el('div', {}, el('div', {}, el('b', { style: 'font-size: 18px;' }, a.username || '')),
+      el('div', { class: 'muted', style: 'font-size: 13px;' }, `${a.email || ''} · Minecraft: Java Edition`)));
+  const accounts = el('div', {}, el('h3', {}, 'Accounts on this computer'),
+    el('ul', { class: 'acct-list' },
+      el('li', {}, el('div', { class: 'grow' }, el('b', {}, a.username), el('div', { class: 'sub' }, `${a.email || ''} · signed in now`))),
+      ...others.map((x) => el('li', {}, el('div', { class: 'grow' }, el('b', {}, x.username), el('div', { class: 'sub' }, x.email)),
+        el('button', { onclick: async () => { await useAccount(x); knownAccounts = []; renderAccountTab(); } }, 'Switch to this'),
+        el('button', { onclick: async () => {
+          if (!confirm(`Forget ${x.username} (${x.email}) on this computer?`)) return;
+          try { knownAccounts = (await call('POST', '/api/accounts/forget', { email: x.email })).accounts; } catch (e) { showError(e.message); }
+          drawAccountTab();
+        } }, 'Remove')))),
+    el('button', { class: 'pill', onclick: () => { showSignin = true; typingNewEmail = true; $('email').value = ''; render(); drawAccounts(); $('email').focus(); } },
+      '+ Add another account'));
+  const subtabs = el('div', { class: 'subtabs', role: 'tablist' }, ...[['skin', 'Skin'], ['cape', `Cape${(sk.capes || []).length ? ` (${sk.capes.length})` : ''}`]].map(([key, label]) =>
+    el('button', { role: 'tab', 'aria-selected': String(accountSub === key), onclick: () => { accountSub = key; drawAccountTab(); } }, label)));
+  const body = sk.error ? el('p', { class: 'banner err' }, sk.error) : accountSub === 'cape' ? capeSection(sk) : skinSection(sk);
+  area.replaceChildren(el('h2', {}, 'Account'), head, accounts, el('h3', { style: 'margin-top: 18px;' }, 'Skin & cape'),
+    el('p', { class: 'muted', style: 'font-size: 13px; margin: 0;' }, 'These change your account everywhere: every modpack, other launchers and servers.'),
+    subtabs, body);
+}
+
+function skinSection(sk) {
   const file = el('input', { id: 'skin-file', type: 'file', accept: 'image/png' });
   const radio = (id, value, label) => el('label', {}, el('input', { id, type: 'radio', name: 'skin-variant', value }), ` ${label}`);
   const status = el('p', { class: 'muted' });
@@ -500,22 +583,44 @@ async function openSkin() {
   upload.addEventListener('click', async () => {
     if (!file.files[0]) { status.textContent = 'Pick a PNG skin file first.'; return; }
     const variant = $('skin-slim').checked ? 'slim' : 'classic';
-    try { await call('POST', '/api/skin', { png_b64: await readFileB64(file.files[0]), variant }); status.textContent = 'Skin changed. Rejoin worlds/servers to see it.'; openSkin(); }
-    catch (e) { status.textContent = e.message; }
+    try {
+      skinInfo = await call('POST', '/api/skin', { png_b64: await readFileB64(file.files[0]), variant });
+      drawAccountTab();
+      $('account-area').append(el('p', { class: 'muted' }, 'Skin changed. Rejoin worlds and servers to see it.'));
+    } catch (e) { status.textContent = e.message; }
   });
-  area.replaceChildren(...kids(el('button', { onclick: closeOverlays }, '← Back'),
-    el('h2', {}, 'Current skin'),
-    skin.skin_url ? el('img', { class: 'skin-img', src: skin.skin_url, alt: 'Your skin texture' }) : el('p', { class: 'muted' }, 'Default skin.'),
-    el('p', { class: 'muted' }, `${skin.name} · ${skin.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms'}`),
-    (skin.capes || []).length ? el('p', { class: 'muted' }, `Capes: ${skin.capes.map((c) => c.alias + (c.active ? ' (on)' : '')).join(', ')}`) : null,
-    el('div', { class: 'pk-section' }, el('h3', {}, 'Upload a new skin'),
+  const box = el('div', { class: 'row', style: 'align-items: flex-start; gap: 24px;' },
+    el('div', { style: 'display: grid; gap: 6px; justify-items: center;' },
+      sk.skin_url ? skinFront(iconSrc(sk.skin_url), sk.variant === 'slim', 6) : el('p', { class: 'muted' }, 'Default skin'),
+      el('span', { class: 'muted', style: 'font-size: 13px;' }, sk.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms')),
+    el('div', { class: 'grow', style: 'min-width: 220px;' }, el('h3', { style: 'margin-top: 0;' }, 'Upload a new skin'),
       el('p', { class: 'muted', style: 'font-size: 13px;' }, 'A 64×64 PNG skin file.'), file,
       el('div', { class: 'row', style: 'margin: 8px 0;' }, radio('skin-classic', 'classic', 'Classic arms'), radio('skin-slim', 'slim', 'Slim arms')),
       el('div', { class: 'row' }, upload, el('button', { onclick: async () => {
         if (!confirm('Reset to the default skin?')) return;
-        try { await call('POST', '/api/skin/reset'); openSkin(); } catch (e) { status.textContent = e.message; }
-      } }, 'Reset to default')), status)));
-  $(skin.variant === 'slim' ? 'skin-slim' : 'skin-classic').checked = true;
+        try { skinInfo = await call('POST', '/api/skin/reset'); drawAccountTab(); } catch (e) { status.textContent = e.message; }
+      } }, 'Reset to default')), status));
+  setTimeout(() => { const r = $(sk.variant === 'slim' ? 'skin-slim' : 'skin-classic'); if (r) r.checked = true; });
+  return box;
+}
+
+function capeSection(sk) {
+  const capes = sk.capes || [];
+  const status = el('p', { class: 'muted' });
+  if (!capes.length) return el('p', { class: 'muted' }, 'This account has no capes. (Capes come from events, Minecon, Migrator and similar.)');
+  const wearing = capes.find((c) => c.active);
+  const choose = async (id) => {
+    status.textContent = 'Changing your cape…';
+    try { skinInfo = await call('POST', '/api/cape', { id }); drawAccountTab(); } catch (e) { status.textContent = e.message; }
+  };
+  return el('div', {},
+    el('p', { class: 'muted', style: 'font-size: 13px;' }, wearing ? `Wearing: ${wearing.alias}. Click a cape to wear it.` : 'No cape on. Click a cape to wear it.'),
+    el('div', { class: 'cape-grid' },
+      el('button', { class: 'cape-card', 'aria-pressed': String(!wearing), onclick: () => choose(null) },
+        el('div', { class: 'cape-front cape-none' }, '∅'), el('span', {}, 'No cape')),
+      ...capes.map((c) => el('button', { class: 'cape-card', 'aria-pressed': String(!!c.active), title: c.alias, onclick: () => choose(c.id) },
+        c.url ? capeFront(c.url) : el('div', { class: 'cape-front' }), el('span', {}, c.alias)))),
+    status);
 }
 
 // ---------- download elsewhere ----------
