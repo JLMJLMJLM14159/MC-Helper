@@ -287,6 +287,46 @@ class ModsApiTests(unittest.TestCase):
         self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "lithium.jar"])
         self.assertEqual(self.call("GET", "/api/queue")[1]["items"], [])
 
+    def test_mod_sets_save_and_apply(self):
+        p = self.select_new()
+        m = self.g / "packs" / p["folder"] / "mods"
+        for n in ("sodium.jar", "iris.jar", "lithium.jar"):
+            (m / n).write_bytes(n.encode())
+        self.assertEqual(self.call("GET", "/api/mod-sets")[1], {"sets": [], "active": None})
+        self.call("POST", "/api/mod-sets/save", body={"name": "Everything"})
+        self.call("POST", "/api/toggle", body={"file": "iris.jar"})
+        status, r = self.call("POST", "/api/mod-sets/save", body={"name": "No shaders"})
+        self.assertEqual((status, r["active"]), (200, "No shaders"))
+        r = self.call("POST", "/api/mod-sets/apply", body={"name": "Everything"})[1]
+        self.assertEqual((r["active"], r["changed"]), ("Everything", 1))
+        self.assertTrue((m / "iris.jar").exists())
+        (m / "newmod.jar").write_bytes(b"N")  # added later: stays on
+        self.call("POST", "/api/mod-sets/apply", body={"name": "No shaders"})
+        self.assertEqual(sorted(x.name for x in m.iterdir()), ["iris.jar.disabled", "lithium.jar", "newmod.jar", "sodium.jar"])
+        self.assertEqual(self.call("POST", "/api/mod-sets/apply", body={"name": "nope"})[0], 400)
+        self.assertEqual(self.call("POST", "/api/mod-sets/delete", body={"name": "Everything"})[1]["sets"], ["No shaders"])
+
+    def test_bulk_off_on_remove_and_update_selected(self):
+        p = self.select_new()
+        m = self.g / "packs" / p["folder"] / "mods"
+        for n in ("a.jar", "b.jar", "c.jar"):
+            (m / n).write_bytes(n.encode())
+        r = self.call("POST", "/api/bulk", body={"kind": "mod", "action": "off", "items": [{"file": "a.jar"}, {"file": "b.jar"}]})
+        self.assertEqual(r, (200, {"done": 2, "skipped": []}))
+        self.call("POST", "/api/bulk", body={"kind": "mod", "action": "on", "items": [{"file": "a.jar.disabled"}]})
+        self.call("POST", "/api/bulk", body={"kind": "mod", "action": "remove", "items": [{"file": "b.jar.disabled"}, {"file": "c.jar"}]})
+        self.assertEqual([x.name for x in m.iterdir()], ["a.jar"])
+        self.assertEqual(self.call("POST", "/api/bulk", body={"kind": "shader", "action": "off", "items": []})[0], 400)
+        # update only the ticked mod
+        old1 = self.mr.add("lith", "Lithium", "l1", "lithium-1.jar", b"L1")
+        self.mr.add("iris", "Iris", "i1", "iris-1.jar", b"I1")
+        (m / "lithium-1.jar").write_bytes(b"L1")
+        (m / "iris-1.jar").write_bytes(b"I1")
+        self.mr.add("lith", "Lithium", "l2", "lithium-2.jar", b"L2")
+        self.mr.add("iris", "Iris", "i2", "iris-2.jar", b"I2")
+        self.call("POST", "/api/update-all", body={"kind": "mod", "files": ["lithium-1.jar"]})
+        self.assertEqual(sorted(x.name for x in m.iterdir()), ["a.jar", "iris-1.jar", "lithium-2.jar"])
+
     def test_stop_pauses_the_queue_and_failures_are_listed(self):
         self.select_new()
         self.tasks.start("busy", 1)

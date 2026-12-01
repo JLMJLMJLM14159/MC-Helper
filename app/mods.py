@@ -214,11 +214,13 @@ def remove(mods_dir: Path, file: str) -> None:
     (mods_dir / file).unlink()
 
 
-def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None, skip=()) -> int:
-    """Update every mod with a newer version, except disabled ones and project ids in `skip` (pins)."""
+def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None, skip=(), only=None) -> int:
+    """Update every mod with a newer version, except disabled ones and project ids in `skip` (pins).
+    `only`: just these file names (the ones ticked in the list)."""
     count = 0
     pending = [m for m in list_mods(mods_dir, mc_version=mc_version, loader=loader)
-               if m["update"] and not m["disabled"] and m["project_id"] not in skip]
+               if m["update"] and not m["disabled"] and m["project_id"] not in skip
+               and (only is None or m["file"] in only)]
     for m in pending:
         up = m["update"]
         new_name = _download({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),
@@ -566,13 +568,15 @@ def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str
     (folder / file).unlink()
 
 
-def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: str, progress=None, skip=()) -> int:
+def update_all_content(pack_dir: Path, *, kind: str, mc_version: str, loader: str, progress=None, skip=(),
+                       only=None) -> int:
     _check_kind(kind)
     if kind == "mod":
-        return update_all(pack_dir / "mods", mc_version=mc_version, loader=loader, progress=progress, skip=skip)
+        return update_all(pack_dir / "mods", mc_version=mc_version, loader=loader, progress=progress, skip=skip,
+                          only=only)
     folder = pack_dir / _kind_folder(kind, loader)
     pending = [m for m in list_installed(pack_dir, kind=kind, mc_version=mc_version, loader=loader)
-               if m["update"] and m["project_id"] not in skip]
+               if m["update"] and m["project_id"] not in skip and (only is None or m["file"] in only)]
     for i, m in enumerate(pending, start=1):
         up = m["update"]
         new = _download_any({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),

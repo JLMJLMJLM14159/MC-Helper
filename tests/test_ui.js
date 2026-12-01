@@ -86,6 +86,9 @@ async function withPage(apiState, fn, viewport) {
     QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/project') return json(PROJECT);
     if (u.pathname === '/api/settings') return json({ parallel: 6 });
+    if (u.pathname === '/api/mod-sets') return json({ sets: ['Performance', 'Shaders'], active: null });
+    if (u.pathname === '/api/mod-sets/apply') return json({ sets: ['Performance', 'Shaders'], active: 'Shaders', changed: 1 });
+    if (u.pathname === '/api/bulk') return json({ done: 2, skipped: [] });
     if (u.pathname === '/api/downloads') return json({ today: 52428800, week: 1073741824, month: 2147483648, days: [] });
     if (u.pathname === '/api/elsewhere') return json({ making: ELSEWHERE_MAKING, exists: true, title: 'Play Survival+', count: 4123, size: 734003200,
       command: 'curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt', command_other: 'curl --parallel …',
@@ -493,7 +496,8 @@ const tests = {
       const main = await page.locator('#content').boundingBox();
       assert.ok(main.y >= side.y + side.height - 1, 'stacked on narrow screens');
       const sw = await page.evaluate(() => document.documentElement.scrollWidth);
-      assert.ok(sw <= 400, `no sideways scrolling (${sw})`);
+      const wide = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > 392 && e.offsetParent !== null).slice(0, 6).map((e) => `${e.tagName}#${e.id}.${e.className}:${Math.round(e.getBoundingClientRect().right)}`).join(' '));
+      assert.ok(sw <= 400, `no sideways scrolling (${sw}) ${wide}`);
     }, { width: 390, height: 800 });
   },
   async 'details view: description, versions, install this version, pin, back'() {
@@ -806,6 +810,31 @@ const tests = {
       setState(state({ access: { enabled: true, unlocked: true } }));
       await page.locator('#content').waitFor({ state: 'visible', timeout: 4000 });
       assert.ok(!(await page.locator('#access').isVisible()));
+    });
+  },
+  async 'tabs show how many updates are waiting'() {
+    await withPage(state(), async (page) => {
+      await page.locator('[role=tab][data-kind=mod] .tab-badge').waitFor({ timeout: 4000 });
+      assert.strictEqual(await page.locator('[role=tab][data-kind=mod] .tab-badge').innerText(), '⬆1');
+      assert.strictEqual(await page.locator('[role=tab][data-kind=shader] .tab-badge').count(), 0);
+      await page.waitForTimeout(500);
+      assert.ok(BROWSES.some((b) => b.installed === 'datapack'), 'every content tab was checked ' + JSON.stringify(BROWSES));
+    });
+  },
+  async 'tick several mods for bulk actions; mod sets apply'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByLabel('Select Sodium').check({ timeout: 4000 });
+      await page.getByLabel('Select handmade.jar').check();
+      await page.getByText('2 selected').waitFor({ timeout: 2000 });
+      assert.ok(await page.locator('#bulk-bar').getByRole('button', { name: 'Update (1)' }).isVisible());
+      await page.locator('#bulk-bar').getByRole('button', { name: 'Turn off' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/bulk').body,
+        { kind: 'mod', action: 'off', items: [{ file: 'sodium-1.jar' }, { file: 'handmade.jar' }] });
+      await page.locator('#bulk-bar').waitFor({ state: 'hidden', timeout: 2000 });
+      await page.locator('#modset-select').selectOption('Shaders');
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/mod-sets/apply').body, { name: 'Shaders' });
     });
   },
   async 'errors are shown'() {

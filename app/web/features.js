@@ -738,3 +738,120 @@ function drawQueue() {
       el('button', { onclick: () => { if (confirm('Remove everything from the queue?')) queueAction('/api/queue/clear'); } }, 'Clear queue')) : '');
 }
 $('queue-btn').addEventListener('click', openQueue);
+
+// ---------- update badges on the tabs ----------
+// After a modpack is picked, check each content tab once for updates and show a count on it.
+function setUpdateBadge(k, items) {
+  const tab = document.querySelector(`[role=tab][data-kind="${k}"]`);
+  if (!tab) return;
+  const n = (items || []).filter((m) => m.update && !m.disabled && !m.locked && !m.pinned).length;
+  let badge = tab.querySelector('.tab-badge');
+  if (!n) { if (badge) badge.remove(); return; }
+  if (!badge) { badge = el('span', { class: 'tab-badge' }); tab.append(badge); }
+  badge.textContent = `⬆${n}`;
+  badge.title = `${n} update${n === 1 ? '' : 's'} available`;
+}
+let updatesCheckedFor = null;
+async function checkAllUpdates(folder) {
+  if (updatesCheckedFor === folder) return;
+  updatesCheckedFor = folder;
+  document.querySelectorAll('.tab-badge').forEach((b) => b.remove());
+  for (const k of ['mod', 'resourcepack', 'shader', 'datapack']) {
+    if (k === 'mod' && isVanilla()) continue;
+    if (!state.pack || state.pack.folder !== folder) return;  // switched packs meanwhile
+    try { setUpdateBadge(k, (await call('GET', `/api/installed?kind=${k}`)).items); } catch (_) { /* tab shows the error */ }
+  }
+}
+
+// ---------- tick several items: bulk actions ----------
+const bulkSel = new Map();  // key -> item (file, world, disabled, locked, update)
+let bulkKind = null;
+let bulkItems = [];
+const bulkKey = (m) => `${m.file}|${m.world || ''}`;
+
+function bulkTick(m) {
+  if (m.pending) return null;
+  const box = el('input', { type: 'checkbox', class: 'tick', 'aria-label': `Select ${m.title}` });
+  box.checked = bulkSel.has(bulkKey(m));
+  box.addEventListener('change', () => {
+    if (box.checked) bulkSel.set(bulkKey(m), m); else bulkSel.delete(bulkKey(m));
+    drawBulkBar();
+  });
+  return box;
+}
+
+function afterInstalled(items, k) {
+  if (bulkKind !== k) { bulkSel.clear(); bulkKind = k; }
+  bulkItems = items;
+  for (const key of [...bulkSel.keys()]) {  // drop ticks for things that are gone
+    const now = items.find((m) => bulkKey(m) === key);
+    if (now) bulkSel.set(key, now); else bulkSel.delete(key);
+  }
+  drawBulkBar();
+  loadModSets(k);
+}
+
+function drawBulkBar() {
+  const bar = $('bulk-bar');
+  const picked = [...bulkSel.values()];
+  bar.hidden = !picked.length;
+  if (!picked.length) { bar.replaceChildren(); return; }
+  const k = bulkKind;
+  const act = async (action) => {
+    const items = picked.map((m) => (m.world ? { file: m.file, world: m.world } : { file: m.file }));
+    if (action === 'remove' && !confirm(`Remove ${items.length} item${items.length === 1 ? '' : 's'}?`)) return;
+    pageError = null;
+    try {
+      const r = await call('POST', '/api/bulk', { kind: k, action, items });
+      if (r.skipped && r.skipped.length) showError(`Skipped: ${r.skipped.join(', ')}`);
+    } catch (e) { showError(e.message); }
+    bulkSel.clear();
+    await loadMods();
+    if (action === 'remove') search(page);
+  };
+  const updatable = picked.filter((m) => m.update && !m.disabled && !m.locked);
+  bar.replaceChildren(el('b', {}, `${picked.length} selected`),
+    k === 'mod' ? el('button', { onclick: () => act('off') }, 'Turn off') : '',
+    k === 'mod' ? el('button', { onclick: () => act('on') }, 'Turn on') : '',
+    updatable.length ? el('button', { onclick: async () => {
+      bulkSel.clear(); drawBulkBar();
+      await contentAction('POST', '/api/update-all', { kind: k, files: updatable.map((m) => m.file) });
+    } }, `Update (${updatable.length})`) : '',
+    el('button', { onclick: () => act('remove') }, 'Remove'),
+    el('button', { onclick: () => { const all = bulkItems.filter((m) => !m.pending); all.forEach((m) => bulkSel.set(bulkKey(m), m)); renderInstalled(bulkItems, k); } }, 'Select all'),
+    el('button', { class: 'link', onclick: () => { bulkSel.clear(); renderInstalled(bulkItems, k); } }, 'Clear'));
+}
+
+// ---------- mod sets ----------
+let modSets = { sets: [], active: null };
+async function loadModSets(k) {
+  $('modsets').hidden = k !== 'mod';
+  if (k !== 'mod') return;
+  try { modSets = await call('GET', '/api/mod-sets'); } catch (_) { return; }
+  drawModSets();
+}
+function drawModSets() {
+  const sel = $('modset-select');
+  sel.replaceChildren(el('option', { value: '' }, modSets.sets.length ? (modSets.active ? '' : 'Mod set: (custom)') : 'Mod sets…'),
+    ...modSets.sets.map((n) => el('option', { value: n }, `Mod set: ${n}`)));
+  if (modSets.active) sel.firstChild.remove();
+  sel.value = modSets.active || '';
+  sel.disabled = !modSets.sets.length;
+  $('modset-delete').hidden = !modSets.active;
+}
+$('modset-select').addEventListener('change', async () => {
+  const name = $('modset-select').value;
+  if (!name) return;
+  pageError = null;
+  try { modSets = await call('POST', '/api/mod-sets/apply', { name }); } catch (e) { showError(e.message); }
+  await loadMods();
+});
+$('modset-save').addEventListener('click', async () => {
+  const name = prompt('Name for this mod set (remembers which mods are on and off now):', modSets.active || '');
+  if (!name || !name.trim()) return;
+  try { modSets = await call('POST', '/api/mod-sets/save', { name: name.trim() }); drawModSets(); } catch (e) { showError(e.message); }
+});
+$('modset-delete').addEventListener('click', async () => {
+  if (!modSets.active || !confirm(`Delete the mod set "${modSets.active}"? (Your mods stay as they are.)`)) return;
+  try { modSets = await call('POST', '/api/mod-sets/delete', { name: modSets.active }); drawModSets(); } catch (e) { showError(e.message); }
+});

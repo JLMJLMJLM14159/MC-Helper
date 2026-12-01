@@ -287,9 +287,72 @@ def post_update_all(query, body):
         return 400, {"error": str(e)}
     import details
     import modpack_link
-    skip = set(details.pins(pack_dir)) | modpack_link.locked_project_ids(pack_dir)
-    return _background("Checking for updates…", lambda progress: mods.update_all_content(
-        pack_dir, kind=kind, progress=progress, skip=skip, **p))
+    files = body.get("files")
+    only = {str(f) for f in files} if isinstance(files, list) else None
+    # Ticked items are updated even if pinned; modpack content never (it changes with the modpack).
+    skip = (set() if only is not None else set(details.pins(pack_dir))) | modpack_link.locked_project_ids(pack_dir)
+    label = f"Update {len(only)} selected in {_pack_name()}" if only is not None else "Checking for updates…"
+    return _background(label, lambda progress: mods.update_all_content(
+        pack_dir, kind=kind, progress=progress, skip=skip, only=only, **p))
+
+
+@api("POST", "/api/bulk")
+@_guarded
+def post_bulk(query, body):
+    """Turn off / turn on / remove several ticked items at once."""
+    kind = _kind(body)
+    pack_dir, p = _pack()
+    action = body.get("action")
+    if action not in ("off", "on", "remove"):
+        raise ValueError("Unknown action")
+    if action in ("off", "on") and kind != "mod":
+        raise ValueError("Only mods can be turned off")
+    import modpack_link
+    done, skipped = 0, []
+    for item in body.get("items") or []:
+        file, world = str(item.get("file", "")), item.get("world")
+        if action == "remove":
+            if not world and modpack_link.is_locked(pack_dir, kind, p["loader"], file):
+                skipped.append(f"{file} (comes with the modpack)")
+                continue
+            mods.remove_content(pack_dir, file, kind=kind, loader=p["loader"], world=str(world) if world else None)
+        else:
+            off = file.endswith(mods.DISABLED)
+            if off == (action == "off"):
+                continue  # already that way
+            mods.toggle(pack_dir / "mods", file)
+        done += 1
+    return {"done": done, "skipped": skipped}
+
+
+@api("GET", "/api/mod-sets")
+@_guarded
+def get_mod_sets(query, body):
+    import modsets
+    return modsets.list_sets(_pack()[0])
+
+
+@api("POST", "/api/mod-sets/save")
+@_guarded
+def post_mod_sets_save(query, body):
+    import modsets
+    return modsets.save(_pack()[0], str(body.get("name", "")))
+
+
+@api("POST", "/api/mod-sets/apply")
+@_guarded
+def post_mod_sets_apply(query, body):
+    import modsets
+    pack_dir = _pack()[0]
+    changed = modsets.apply(pack_dir, str(body.get("name", "")))
+    return dict(modsets.list_sets(pack_dir), changed=len(changed))
+
+
+@api("POST", "/api/mod-sets/delete")
+@_guarded
+def post_mod_sets_delete(query, body):
+    import modsets
+    return modsets.delete(_pack()[0], str(body.get("name", "")))
 
 
 @api("GET", "/api/warnings")

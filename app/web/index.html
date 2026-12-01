@@ -129,6 +129,12 @@
   #elsewhere-area li { margin: 10px 0; }
   .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
+  #modset-select { max-width: 100%; }
+  @media (max-width: 600px) { li.mod { flex-wrap: wrap; } li.mod .grow { flex-basis: 55%; } }
+  li.mod .tick { flex: none; width: 16px; height: 16px; margin: 0; }
+  #bulk-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; }
+  .tab-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px;
+    background: var(--accent, #3c8c40); color: #fff; vertical-align: 1px; }
   .switch-row { display: block; font-size: 13px; margin-top: 8px; }
   .switch-row .muted { font-size: 12px; }
   body.locked #side > section:not(#signin):not(#access), body.locked #content, body.locked #error { display: none !important; }
@@ -284,10 +290,18 @@
       </div>
     </div>
     <div id="warnings" class="banner warn" hidden></div>
-    <div id="installed-head" class="row" style="justify-content: space-between; margin: 6px 0 10px;">
+    <div id="installed-head" class="row" style="justify-content: space-between; margin: 6px 0 10px; flex-wrap: wrap;">
       <h2 id="installed-title" style="margin: 0;">Installed</h2>
-      <button id="update-all" hidden>Update all</button>
+      <div class="row" style="flex-wrap: wrap; min-width: 0;">
+        <span id="modsets" class="row" style="flex-wrap: wrap; min-width: 0;" hidden>
+          <select id="modset-select" aria-label="Mod set"></select>
+          <button id="modset-save" title="Remember which mods are on and off right now">Save as set…</button>
+          <button id="modset-delete" hidden>Delete set</button>
+        </span>
+        <button id="update-all" hidden>Update all</button>
+      </div>
     </div>
+    <div id="bulk-bar" class="banner" hidden></div>
     <ul id="mods"></ul>
     <p id="mods-note" class="muted"></p>
 
@@ -437,7 +451,7 @@ async function poll() {
     $('results-note').textContent = '';
     $('pager').replaceChildren();
     modsLoadedFor = ready ? folder : null;
-    if (ready) { page = 1; selectTab(kind === 'mod' && isVanilla() ? 'resourcepack' : kind); }
+    if (ready) { page = 1; selectTab(kind === 'mod' && isVanilla() ? 'resourcepack' : kind); checkAllUpdates(folder); }
   }
   if (!folder) { $('mods').replaceChildren(); $('mods-note').textContent = ''; $('update-all').hidden = true; }
 }
@@ -655,6 +669,7 @@ async function loadMods() {
   } catch (_) { /* the full check below reports errors */ }
   try {
     const { items } = await call('GET', `/api/installed?kind=${k}`);
+    setUpdateBadge(k, items);
     if (k !== kind) return;
     renderInstalled(items, k);
     $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
@@ -673,13 +688,14 @@ function installedRow(m, k) {
   const sub = el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'),
     m.world ? ` · only in world "${m.world}"` : '');
   const toggleBtn = k === 'mod' && !m.pending ? el('button', { onclick: () => toggleMod(m.file) }, m.disabled ? 'Turn on' : 'Turn off') : null;
+  const tick = typeof bulkTick === 'function' ? bulkTick(m) : null;
   if (m.locked) {
     // Comes with the modpack: only turning off is allowed until the pack is unlinked.
-    return el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, icon(m.icon_url), el('div', { class: 'grow' }, title, sub),
+    return el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, tick, icon(m.icon_url), el('div', { class: 'grow' }, title, sub),
       el('span', { class: 'badge muted', title: 'Comes with the modpack — changes with modpack updates' }, '🔒'), toggleBtn);
   }
   const pin = m.pinned ? el('span', { class: 'badge muted', title: 'Update all skips this mod' }, '📌 Pinned') : null;
-  return el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, icon(m.icon_url), el('div', { class: 'grow' }, title, sub),
+  return el('li', { class: 'mod' + (m.disabled ? ' off' : '') }, tick, icon(m.icon_url), el('div', { class: 'grow' }, title, sub),
     pin, m.disabled ? null : badge, toggleBtn, el('button', { onclick: () => removeItem(m) }, 'Remove'));
 }
 
@@ -706,6 +722,7 @@ function renderInstalled(items, k) {
   }
   for (const m of mine) list.append(installedRow(m, k));
   $('update-all').hidden = !mine.some((m) => m.update && !m.disabled);
+  if (typeof afterInstalled === 'function') afterInstalled(items, k);
 }
 
 async function removeItem(m) {
