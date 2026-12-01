@@ -4,6 +4,7 @@
   key <ID> [name] [--days N]
                         make an access key for one Minecraft account ID
   share                 zip this copy (without your worlds/settings) to give to people
+  list                  the keys you've made, with names and expiry dates
   (nothing)             ask what to do
 """
 import datetime
@@ -72,6 +73,34 @@ def make(request: str, name: str = "", days: int = 0) -> str:
     return key
 
 
+def issued() -> list:
+    """Keys made so far: [{date, name, uuid, expires, expired}] (from issued-keys.txt)."""
+    try:
+        text = (access.owner_dir() / "issued-keys.txt").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    today = datetime.date.today().isoformat()
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[-1].startswith("expires=") and access.norm_uuid(parts[-2]):
+            exp = parts[-1][len("expires="):]
+            out.append({"date": parts[0], "name": " ".join(parts[1:-2]), "uuid": parts[-2],
+                        "expires": exp, "expired": exp != "never" and exp < today})
+    return out
+
+
+def list_text() -> str:
+    keys = issued()
+    if not keys:
+        return "You haven't made any keys yet."
+    rows = [f"{'Made':<11} {'Name':<17} {'Expires':<11} Account ID"]
+    for k in keys:
+        exp = k["expires"] + (" (ran out)" if k["expired"] else "")
+        rows.append(f"{k['date']:<11} {k['name'][:16]:<17} {exp:<11} {k['uuid']}")
+    return "\n".join(rows)
+
+
 def share(out: Path = None) -> Path:
     if access.load_pub() is None:
         raise SystemExit("Run setup first, so the copy you share is locked.")
@@ -91,8 +120,8 @@ def share(out: Path = None) -> Path:
 def main(argv) -> None:
     args = list(argv)
     if not args:
-        print("1) Set up (first time)\n2) Make an access key\n3) Make a zip to share")
-        choice = input("Choose 1, 2 or 3: ").strip()
+        print("1) Set up (first time)\n2) Make an access key\n3) Make a zip to share\n4) List the keys I've made")
+        choice = input("Choose 1, 2, 3 or 4: ").strip()
         if choice == "1":
             args = ["setup"]
         elif choice == "2":
@@ -102,6 +131,8 @@ def main(argv) -> None:
                 args += ["--days", days]
         elif choice == "3":
             args = ["share"]
+        elif choice == "4":
+            args = ["list"]
         else:
             return
     cmd = args.pop(0)
@@ -117,6 +148,8 @@ def main(argv) -> None:
         print("\nSend them this key (it only works for their account):\n")
         print(key)
         print(f"\n(Also saved in {access.owner_dir() / 'issued-keys.txt'})")
+    elif cmd == "list":
+        print(list_text())
     elif cmd == "share":
         print(f"Made {share()} — give this zip to people, then send each of them a key.")
     else:

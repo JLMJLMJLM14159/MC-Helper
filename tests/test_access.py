@@ -104,6 +104,16 @@ class OwnerToolTests(unittest.TestCase):
         self.assertNotIn("mc-helper/app/owner_tools.py", names)
         self.assertFalse([n for n in names if "game" in n])
 
+    def test_list_issued_keys(self):
+        self.ot.setup()
+        self.assertIn("haven't made", self.ot.list_text())
+        self.ot.make(f"Notch {UUID}", days=3)
+        self.ot.make(f"Jeb Smith {OTHER}")
+        keys = self.ot.issued()
+        self.assertEqual([(k["name"], k["uuid"], k["expired"]) for k in keys], [("Notch", UUID, False), ("Jeb Smith", OTHER, False)])
+        self.assertEqual(keys[1]["expires"], "never")
+        self.assertIn("Jeb Smith", self.ot.list_text())
+
     def test_setup_refuses_someone_elses_copy(self):
         access.PUB_FILE.write_text(PUB.hex())
         with self.assertRaises(SystemExit):

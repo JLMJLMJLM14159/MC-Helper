@@ -59,7 +59,7 @@ const VANILLA = { folder: 'plain', name: 'Plain', mc_version: '1.21.1', loader: 
 function packsBody() {
   return PACKS || { selected: 'survival', packs: [
     { folder: 'survival', name: 'Survival+', mc_version: '1.21.1', loader: 'fabric' },
-    { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge' }] };
+    { folder: 'old', name: 'Old Forge', mc_version: '1.12.2', loader: 'forge', last_played: '2026-11-30T20:00:00', has_icon: true }] };
 }
 
 async function withPage(apiState, fn, viewport) {
@@ -107,7 +107,7 @@ async function withPage(apiState, fn, viewport) {
     if (u.pathname === '/api/warnings') return json({ warnings: WARNINGS });
     if (u.pathname === '/api/crash') return json({ crash: null, text: '---- Minecraft Crash Report ----\nDescription: boom' });
     if (u.pathname === '/api/pack-info' && req.method() === 'GET') return json({ settings: { memory: null, jvm_args: '', width: null, height: null }, notes: '', stats: { play_seconds: 11520, last_played: '2026-11-29T20:00:00' }, has_icon: false });
-    if (u.pathname === '/api/pack-icon' && req.method() === 'GET') return json({ png_b64: null });
+    if (u.pathname === '/api/pack-icon' && req.method() === 'GET') return json({ png_b64: u.searchParams.get('folder') === 'old' ? 'iVBORw0KGgo=' : null });
     if (u.pathname === '/api/worlds') return json({ worlds: [{ folder: 'New World', name: 'My Survival', size: 52428800, last_played: '2026-11-29T20:00:00' }], backups: [{ file: 'New World-20261128-100000.zip', world: 'New World', size: 1048576, created: '2026-11-28T10:00:00' }] });
     if (u.pathname === '/api/screenshots') return json({ shots: [{ file: '2026-11-29_20.00.00.png', size: 100, taken: '2026-11-29T20:00:00' }] });
     if (u.pathname === '/api/screenshot') return json({ png_b64: 'iVBORw0KGgo=' });
@@ -844,6 +844,43 @@ const tests = {
       await page.locator('#category').selectOption('optimization');
       await page.waitForTimeout(300);
       assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).category, 'optimization');
+    });
+  },
+  async 'chooser: last played first, icons, sort by name'() {
+    await withPage(state(), async (page) => {
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.locator('#chooser-list li').first().getByText('Old Forge').waitFor({ timeout: 3000 });
+      await page.locator('#chooser-list li', { hasText: 'Old Forge' }).getByText(/Last played/).waitFor({ timeout: 2000 });
+      await page.locator('#chooser-list li', { hasText: 'Old Forge' }).locator('img').waitFor({ timeout: 2000 });
+      await page.locator('#chooser-sort').selectOption('name');
+      await page.locator('#chooser-list li').first().getByText('Old Forge').waitFor({ timeout: 2000 });
+      assert.ok((await page.locator('#chooser-list li').nth(1).innerText()).includes('Survival+'));
+    });
+  },
+  async 'keyboard: Esc goes back, / jumps to search'() {
+    await withPage(state(), async (page) => {
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.getByRole('button', { name: '+ Create new modpack' }).click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('heading', { name: 'Choose a modpack' }).waitFor({ timeout: 2000 });
+      await page.keyboard.press('Escape');
+      await page.locator('#browse-area').waitFor({ state: 'visible', timeout: 2000 });
+      assert.ok(await page.locator('#chooser-area').isHidden());
+      await page.keyboard.press('/');
+      assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'q');
+    });
+  },
+  async 'update MC Helper from a zip, then reload'() {
+    await withPage(state(), async (page) => {
+      const got = [];
+      await page.route('**/api/self-update', (r) => { got.push(r.request().postDataBuffer().toString()); return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ updated: 65, restarting: true }) }); });
+      const input = page.locator('input[type=file][accept=".zip"]');
+      await page.getByRole('button', { name: 'Update MC Helper…' }).click();
+      assert.ok((await page.evaluate(() => window.__confirms)).some((c) => c.includes('modpacks, worlds, settings')));
+      await input.setInputFiles({ name: 'mc-helper.zip', mimeType: 'application/zip', buffer: Buffer.from('PK zip') });
+      await page.getByText('Updated 65 files — restarting…').waitFor({ timeout: 3000 });
+      assert.deepStrictEqual(got, ['PK zip']);
+      await page.waitForEvent('load', { timeout: 6000 });  // reloads once MC Helper answers again
     });
   },
   async 'errors are shown'() {

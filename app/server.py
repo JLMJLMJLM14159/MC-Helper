@@ -1,7 +1,9 @@
 """MC Helper local server: serves the page, the relay endpoints for the Firefox
 extension, and the small JSON API the page uses."""
 import json
+import os
 import sys
+import zipfile
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -359,6 +361,46 @@ class Handler(BaseHTTPRequestHandler):
         self._json(status, obj)
 
 
+RESTART = [False]  # set by an update: main() starts MC Helper again after the server stops
+
+
+@raw_api("POST", "/api/self-update")
+def post_self_update(query, stream, length):
+    """A new mc-helper.zip as the body: copy its files in, then restart."""
+    import tempfile
+    import updater
+    import game
+    import tasks
+    if game.STATE.get("busy") or game.STATE.get("running") or tasks.TASK.get("active"):
+        return 409, {"error": "Wait for Minecraft / downloads to finish, then update"}
+    fd, tmp = tempfile.mkstemp(suffix=".zip")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            left = length
+            while left > 0:
+                chunk = stream.read(min(left, 1 << 20))
+                if not chunk:
+                    return 400, {"error": "The upload stopped part-way — try again"}
+                out.write(chunk)
+                left -= len(chunk)
+        try:
+            count = updater.apply(Path(tmp), config.ROOT)
+        except (ValueError, zipfile.BadZipFile) as e:
+            return 400, {"error": str(e) if not isinstance(e, zipfile.BadZipFile) else "That isn't a zip file"}
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    logbuf.add("helper", f"Updated MC Helper ({count} files) — restarting")
+    if RESTART_HOOK:
+        RESTART_HOOK[0]()
+    return 200, {"updated": count, "restarting": bool(RESTART_HOOK)}
+
+
+RESTART_HOOK: list = []
+
+
 def make_server(port: int = config.PORT, relay_obj: Optional[relay.Relay] = None) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"relay_obj": relay_obj or relay.RELAY})
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
@@ -401,10 +443,23 @@ def main() -> None:
     print("Keep this window open while you play. Close it to stop.")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.5, lambda: _open_firefox(url)).start()
+    def restart_soon():
+        RESTART[0] = True
+        # Let the page get its answer first, then stop serving; main() carries on below.
+        threading.Timer(0.5, srv.shutdown).start()
+    RESTART_HOOK.append(restart_soon)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    if RESTART[0]:
+        srv.server_close()
+        args = [sys.executable, str(APP_DIR / "server.py"), "--no-browser"]
+        print("Restarting MC Helper with the update…")
+        if os.name == "nt":  # (os.execv on Windows mangles paths with spaces)
+            import subprocess
+            sys.exit(subprocess.call(args))
+        os.execv(sys.executable, args)
 
 
 def _open_firefox(url: str) -> None:

@@ -359,7 +359,11 @@ async function renderPackTab() {
     }).catch(() => {});
   }
   const iconInput = filePicker('image/png', async (f) => {
-    try { await call('POST', '/api/pack-icon', { png_b64: await readFileB64(f) }); renderPackTab(); } catch (e) { showError(e.message); }
+    try {
+      await call('POST', '/api/pack-icon', { png_b64: await readFileB64(f) });
+      if (state.pack) delete packIconCache[state.pack.folder];
+      renderPackTab();
+    } catch (e) { showError(e.message); }
   });
   const exportNote = el('span', { class: 'muted', style: 'font-size: 13px;' });
   const exportBtn = el('button', {}, 'Export .mrpack');
@@ -651,17 +655,24 @@ function renderChooser() {
     if (p.folder !== selectedFolder) await packAction('/api/packs/select', { folder: p.folder });
     if (!pageError) { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); }
   };
-  const rows = packList.map((p) => {
+  const order = chooserSort();
+  const sorted = [...packList].sort(order === 'name' ? (a, b) => a.name.localeCompare(b.name)
+    : order === 'created' ? (a, b) => String(b.created || '').localeCompare(String(a.created || ''))
+      : (a, b) => String(b.last_played || '').localeCompare(String(a.last_played || '')) || a.name.localeCompare(b.name));
+  const rows = sorted.map((p) => {
     const current = p.folder === selectedFolder;
+    const played = p.last_played ? `Last played ${fmtDate(p.last_played)}` : 'Not played yet';
     const name = el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => pick(p) }, p.name),
-      el('div', { class: 'sub' }, `Minecraft ${p.mc_version} · ${LOADER_LABELS[p.loader] || p.loader}`));
+      el('div', { class: 'sub' }, `Minecraft ${p.mc_version} · ${LOADER_LABELS[p.loader] || p.loader} · ${played}`));
+    const pic = el('div', { class: 'ph' });
+    if (p.has_icon) packIcon(p.folder).then((src) => { if (src) pic.replaceWith(el('img', { src, alt: '' })); });
     const selectBtn = el('button', { class: current ? '' : 'primary', onclick: () => pick(p) }, current ? 'Selected' : 'Select');
     selectBtn.disabled = busy && !current;
     const del = el('button', { onclick: () => {
       if (confirm(`Move "${p.name}" to deleted-packs? Its worlds are kept there.`)) packAction('/api/packs/delete', { folder: p.folder });
     } }, 'Delete');
     del.disabled = busy;
-    return el('li', { class: `mod${current ? ' current' : ''}` }, name, selectBtn,
+    return el('li', { class: `mod${current ? ' current' : ''}` }, pic, name, selectBtn,
       el('button', { onclick: () => {
         const n = prompt('New name for this modpack:', p.name);
         if (n && n.trim()) packAction('/api/packs/rename', { folder: p.folder, name: n.trim() });
@@ -679,7 +690,14 @@ function renderChooser() {
       el('button', { class: 'primary', onclick: () => openNewPack(false) }, '+ Create new modpack'),
       el('button', { onclick: () => selectTab('modpack') }, 'Browse modpacks'),
       el('button', { onclick: () => importInput.click(), title: 'Makes a new modpack from a Modrinth .mrpack or a CurseForge modpack .zip' }, 'Import .mrpack / CurseForge zip'), importInput),
-    el('h3', {}, 'Your modpacks'),
+    el('div', { class: 'row', style: 'justify-content: space-between;' }, el('h3', {}, 'Your modpacks'),
+      (() => {
+        const sel = el('select', { id: 'chooser-sort', 'aria-label': 'Sort modpacks' },
+          el('option', { value: 'played' }, 'Last played'), el('option', { value: 'name' }, 'Name'), el('option', { value: 'created' }, 'Newest'));
+        sel.value = order;
+        sel.addEventListener('change', () => { try { localStorage.setItem('mch-chooser-sort', sel.value); } catch (_) {} renderChooser(); });
+        return sel;
+      })()),
     rows.length ? el('ul', { id: 'chooser-list' }, ...rows) : el('p', { class: 'muted' }, 'No modpacks yet.'));
 }
 
@@ -874,3 +892,68 @@ async function loadCategories(k) {
     }
   } catch (_) { /* search still works without categories */ }
 }
+
+function chooserSort() {
+  try { return localStorage.getItem('mch-chooser-sort') || 'played'; } catch (_) { return 'played'; }
+}
+const packIconCache = {};
+function packIcon(folder) {
+  if (!packIconCache[folder]) {
+    packIconCache[folder] = call('GET', `/api/pack-icon?folder=${encodeURIComponent(folder)}`)
+      .then((r) => (r.png_b64 ? `data:image/png;base64,${r.png_b64}` : null)).catch(() => null);
+  }
+  return packIconCache[folder];
+}
+
+// ---------- keyboard shortcuts ----------
+// Esc = Back (closes the open screen, like its ← Back button), / = jump to the search box.
+const OVERLAYS = ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area'];
+document.addEventListener('keydown', (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
+  if (e.key === 'Escape') {
+    if (typing) e.target.blur();
+    if (!$('newpack-area').hidden) {
+      if (!$('cancel-new').hidden) { openChooser(); e.preventDefault(); }  // (first modpack: nowhere to go back to)
+      return;
+    }
+    if (OVERLAYS.some((id) => !$(id).hidden)) {
+      closeOverlays();
+      selectTab(kind === 'modpack' ? 'mod' : kind);
+      e.preventDefault();
+    } else if (kind === 'modpack') {
+      openChooser();
+      e.preventDefault();
+    }
+    return;
+  }
+  if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !$('browse-area').hidden) {
+    $('q').focus();
+    e.preventDefault();
+  }
+});
+
+// ---------- update MC Helper itself ----------
+const updateInput = filePicker('.zip', async (f) => {
+  const note = $('self-update-note');
+  note.textContent = 'Updating…';
+  try {
+    const res = await fetch('/api/self-update', { method: 'POST', headers: { 'X-MC-Helper': '1', 'Content-Type': 'application/zip' }, body: f });
+    let data = {};
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    note.textContent = `Updated ${data.updated} files — restarting…`;
+    // Wait for MC Helper to come back, then load the new page.
+    const started = Date.now();
+    await new Promise((r) => setTimeout(r, 1500));
+    for (;;) {
+      try { await call('GET', '/api/state'); location.reload(); return; } catch (_) { /* still restarting */ }
+      if (Date.now() - started > 60000) { note.textContent = 'MC Helper didn\'t come back — start it again with start.bat.'; return; }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  } catch (e) { note.textContent = e.message; }
+});
+document.body.append(updateInput);
+$('self-update').addEventListener('click', () => {
+  if (confirm('Update MC Helper from a new mc-helper.zip? Your modpacks, worlds, settings and sign-in stay. '
+    + 'MC Helper restarts afterwards. (The Firefox extension is updated separately.)')) updateInput.click();
+});

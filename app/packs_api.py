@@ -44,7 +44,12 @@ def selected(game_dir: Optional[Path] = None, config_path: Optional[Path] = None
 
 
 def _public(pack: dict) -> dict:
-    return {k: pack.get(k) for k in ("folder", "name", "mc_version", "loader", "loader_version")}
+    out = {k: pack.get(k) for k in ("folder", "name", "mc_version", "loader", "loader_version", "created")}
+    stats = pack.get("stats") or {}
+    out["last_played"] = stats.get("last_played")
+    out["play_seconds"] = stats.get("play_seconds") or 0
+    out["has_icon"] = (packs.pack_dir(GAME_DIR, pack["folder"]) / "icon.png").is_file() if pack.get("folder") else False
+    return out
 
 
 def _user_errors(fn):

@@ -37,8 +37,11 @@ mods, settings and worlds. Click "Choose modpack..." (left side) to:
 - select one of your modpacks (each has Rename, Duplicate and Delete),
 - "+ Create new modpack" (name, Minecraft version, loader),
 - "Browse modpacks" on Modrinth,
-- "Import .mrpack" - this always makes a NEW modpack from the file (any
-  size); it never adds to the one you have selected.
+- "Import .mrpack / CurseForge zip" - this always makes a NEW modpack from the
+  file (any size); it never adds to the one you have selected. CurseForge
+  files are downloaded from the CurseForge website through Firefox.
+The list shows each pack's icon and when you last played it; sort it by
+last played, name or newest.
 - Fabric: Minecraft 1.14 and newer. NeoForge: 1.20.1 and newer.
   Forge: 1.12.2 and newer.
 - Files: game\packs\<pack>\ (mods, config, saves, options.txt, pack.json).
@@ -112,6 +115,13 @@ MANAGING A MODPACK (the Pack tab)
 MODS
 ----
 - "Turn off" a mod without deleting it (it's renamed to .jar.disabled).
+- Tick the boxes next to several items to turn them off/on, update just those,
+  or remove them together ("Select all" ticks everything).
+- Mod sets (Mods tab, next to Update all): "Save as set..." remembers which
+  mods are on and off right now (e.g. "Performance", "Shaders"); pick a set
+  from the menu to switch. Mods added later stay on.
+- Tabs show how many updates are waiting (e.g. "Mods 3").
+- Search has a category menu (Optimization, Adventure, 16x ...).
 - Warnings appear above the list when a mod needs one you don't have,
   needs one that's turned off, or doesn't work with another one.
 - If Minecraft crashes, the left column shows what the crash report says and
@@ -124,7 +134,12 @@ or reset to the default skin.
 
 SLOW DOWNLOADS
 --------------
-- Parallel downloads (left column, under Downloads): how many files download at
+- Queue: click Install on more things while something downloads and they wait
+  in line. "Queue (N waiting)" under Play shows the list: move jobs up/down,
+  "Next", remove, or clear. Stop pauses the queue (Resume carries on).
+- A modpack install that stops part-way keeps what it already downloaded;
+  installing again only fetches the rest.
+- Parallel downloads (left column, under Settings): how many files download at
   once through Firefox (default 16, up to 32). More can be faster when your VPN
   slows each connection down.
 - Download elsewhere: next to Play (the game itself), and "Elsewhere..." next
@@ -146,6 +161,8 @@ The Log tab shows what MC Helper is doing (downloads, sign-in, errors, the
 extension connecting) and Minecraft's own output while it runs. Use the
 Game / Helper buttons to filter, and Copy to paste it into a message when
 something goes wrong. It's also saved in logs\mc-helper.log.
+At the top: how much was downloaded through Firefox today / this week /
+this month; each download also logs its size and speed.
 
 ACCESS KEYS (only people you choose can use your copy)
 ------------------------------------------------------
@@ -161,7 +178,8 @@ Off until you set it up. Do this on YOUR PC, in YOUR MC Helper folder:
 4. Double-click owner-tools.bat, choose 2, paste their line, and send them
    the key it prints (optionally make it run out after some days). They
    paste it into MC Helper once. Every key you make is also saved in
-   issued-keys.txt in that secret folder.
+   issued-keys.txt in that secret folder; choose 4 to list them with their
+   expiry dates (a key with an expiry stops working after that date).
 A key only works for that one Minecraft account, so passing it on to a
 friend doesn't work. You can't take a key back once sent - if you need to,
 run "owner-tools.bat setup --replace" and share a new zip; every old key
@@ -174,8 +192,18 @@ Updating: when you unzip a new version over your folder, your lock
 
 GOOD TO KNOW
 ------------
-- Singleplayer works. Multiplayer only works if your normal connection can
-  reach the server: the running game doesn't go through Firefox.
+- Singleplayer works. In-game skins, capes and the server sign-in check go
+  through Firefox (Settings: "In-game Mojang through Firefox", extension 0.8.0
+  or newer). The connection to a server itself doesn't, so multiplayer only
+  works if your normal connection can reach that server.
+- Settings: "Minimise Firefox when the game starts".
+- Pack tab -> "Use performance options" fills tuned Java options (can smooth
+  out stutter; doesn't make start-up faster).
+- Keyboard: Esc = Back, / = search box.
+- Updating MC Helper: Settings -> "Update MC Helper..." and pick the new
+  mc-helper.zip. It copies the new files in (your modpacks, worlds, settings,
+  sign-in and access-key lock stay) and restarts. The Firefox extension is
+  updated separately.
 - Your sign-in is good for a while; if it says "Sign-in expired", sign in again.
 - Memory: edit config.json (created after first sign-in), e.g. "memory": "6G".
 - Everything lives in this folder. Delete the folder to remove it all.
