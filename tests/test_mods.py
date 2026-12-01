@@ -86,7 +86,9 @@ class FakeModrinth:
             return 200, {}, json.dumps(out).encode()
         if path == "/v2/projects":
             ids = json.loads(q["ids"])
-            return 200, {}, json.dumps([{"id": i, "title": self.titles[i], "icon_url": None} for i in ids if i in self.titles]).encode()
+            return 200, {}, json.dumps([{"id": i, "slug": i, "title": self.titles[i], "icon_url": None,
+                                         "loaders": sorted({l for v in self.versions.get(i, []) for l in v["loaders"]})}
+                                        for i in ids if i in self.titles]).encode()
         if path.startswith("/v2/project/") and path.endswith("/version"):
             pid = path.split("/")[3]
             if "loaders" not in q:  # unfiltered (modpacks)
@@ -820,6 +822,61 @@ class WarningTests(ModsApiTests):
         (d / "sodium-1.jar").rename(d / "sodium-1.jar.disabled")
         w = self.call("GET", "/api/warnings")[1]["warnings"]
         self.assertEqual([(x["type"], x["mod"], x["other"]) for x in w], [("disabled", "Iris", "Sodium")])
+
+    def _jar(self, path, meta=None, nested=None, toml=None):
+        """A small mod jar: fabric.mod.json / mods.toml, and jars carried inside it."""
+        import io, zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            if meta is not None:
+                z.writestr("fabric.mod.json", json.dumps(meta))
+            if toml is not None:
+                z.writestr("META-INF/mods.toml", toml)
+            for name, data in (nested or {}).items():
+                z.writestr(f"META-INF/jars/{name}", data)
+        path.write_bytes(buf.getvalue())
+        return buf.getvalue()
+
+    def test_no_false_alarms_for_modpack_style_setups(self):
+        p = self.select_new()
+        d = self.g / "packs" / p["folder"] / "mods"
+        self.mr.add("kotlin", "Fabric Language Kotlin", "k1", "flk.jar", b"K")
+        self.mr.add("klf", "KotlinLangForge", "klf1", "klf.jar", b"KLF", loaders=("forge", "neoforge"))
+        self.mr.add("tpa", "Text Placeholder API", "t1", "tpa.jar", b"TPA")
+        self.mr.add("rubidium", "Rubidium", "r1", "rubidium.jar", b"RUB")
+        self.mr.add("gone", "Gone", "g1", "gone.jar", b"GONE")
+        # Zoomify: one version for Fabric and NeoForge, needing the Kotlin library of each
+        zoom = self._jar(d / "zoomify.jar", {"id": "zoomify", "depends": {"fabric-language-kotlin": "*"}})
+        self.mr.add("zoom", "Zoomify", "z1", "zoomify.jar", zoom, loaders=("fabric", "neoforge"))
+        self.mr.versions["zoom"][0]["dependencies"] = [{"project_id": "kotlin", "dependency_type": "required"},
+                                                     {"project_id": "klf", "dependency_type": "required"}]
+        (d / "flk.jar").write_bytes(b"K")
+        # Mod Menu carries Text Placeholder API inside itself
+        mm = self._jar(d / "modmenu.jar", {"id": "modmenu", "depends": {"placeholder-api": "*"}}, nested={"tpa.jar": b"TPA"})
+        self.mr.add("modmenu", "Mod Menu", "m1", "modmenu.jar", mm)
+        self.mr.versions["modmenu"][0]["dependencies"] = [{"project_id": "tpa", "dependency_type": "required"}]
+        # Embeddium stands in for Rubidium (an unknown file, but it says so)
+        self._jar(d / "embeddium.jar", {"id": "embeddium", "provides": ["rubidium"]})
+        extra = self._jar(d / "extra.jar", {"id": "extra", "depends": {"rubidium": "*"}})
+        self.mr.add("extra", "Rubidium Extra", "e1", "extra.jar", extra)
+        self.mr.versions["extra"][0]["dependencies"] = [{"project_id": "rubidium", "dependency_type": "required"},
+                                                      {"project_id": "nowhere", "dependency_type": "required"}]
+        # Modrinth says "gone" is required, but the mod's own file doesn't need it
+        torch = self._jar(d / "torch.jar", {"id": "torch", "depends": {"cobweb": "*"}})
+        self.mr.add("torch", "Torch hit!", "th1", "torch.jar", torch)
+        self.mr.versions["torch"][0]["dependencies"] = [{"project_id": "gone", "dependency_type": "required"}]
+        self.assertEqual(self.call("GET", "/api/warnings")[1]["warnings"], [])
+
+    def test_real_missing_mod_is_still_reported(self):
+        p = self.select_new()
+        d = self.g / "packs" / p["folder"] / "mods"
+        self.mr.add("api", "Fabric API", "api-1", "fabric-api-1.jar", b"A1")
+        lib = self._jar(d / "lib.jar", toml='[[mods]]\nmodId="libmod"\n[[dependencies.libmod]]\nmodId="api"\nmandatory=true\n'
+                                               '[[dependencies.libmod]]\nmodId="forge"\nmandatory=true\n')
+        self.mr.add("lib", "Lib Mod", "l1", "lib.jar", lib)
+        self.mr.versions["lib"][0]["dependencies"] = [{"project_id": "api", "dependency_type": "required"}]
+        w = self.call("GET", "/api/warnings")[1]["warnings"]
+        self.assertEqual([(x["type"], x["mod"], x["other"]) for x in w], [("missing", "Lib Mod", "Fabric API")])
 
     def test_no_mods_no_warnings(self):
         self.select_new()

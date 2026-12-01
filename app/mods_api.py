@@ -430,7 +430,7 @@ def get_warnings(query, body):
     pack_dir, p = _pack()
     if p["loader"] == "vanilla":
         return {"warnings": []}
-    return {"warnings": mods.warnings(pack_dir / "mods")}
+    return {"warnings": mods.warnings(pack_dir / "mods", loader=p["loader"])}
 
 
 @api("POST", "/api/toggle")

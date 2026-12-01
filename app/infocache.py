@@ -31,7 +31,7 @@ def configure(path: Optional[Path]) -> None:
 
 def clear() -> None:
     with _lock:
-        _data[0] = {"versions": {}, "projects": {}, "files": {}}
+        _data[0] = {"versions": {}, "projects": {}, "files": {}, "nested": {}}
         _save()
 
 
@@ -50,7 +50,7 @@ def _load() -> dict:
                 raise ValueError
         except (OSError, ValueError):
             d = {}
-        _data[0] = {k: dict(d.get(k) or {}) for k in ("versions", "projects", "files")}
+        _data[0] = {k: dict(d.get(k) or {}) for k in ("versions", "projects", "files", "nested")}
     return _data[0]
 
 
@@ -134,5 +134,19 @@ def put_projects(found: Iterable[dict]) -> None:
     with _lock:
         ps = _load()["projects"]
         for p in found:
-            ps[p["id"]] = {"p": {"id": p["id"], "title": p.get("title"), "icon_url": p.get("icon_url")}, "t": now}
+            ps[p["id"]] = {"p": {"id": p["id"], "title": p.get("title"), "icon_url": p.get("icon_url"),
+                                 "loaders": p.get("loaders")}, "t": now}
+        _save()
+
+
+# -- mods carried inside other mods (jar-in-jar) -------------------------------
+
+def nested(sha: str):
+    with _lock:
+        return _load()["nested"].get(sha)
+
+
+def put_nested(sha: str, hashes) -> None:
+    with _lock:
+        _load()["nested"][sha] = list(hashes)
         _save()

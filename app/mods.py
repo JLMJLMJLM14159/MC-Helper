@@ -4,6 +4,7 @@ No local database: what's installed is worked out from the jars' SHA-1 hashes.
 """
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 from typing import List, Optional, Set
@@ -663,9 +664,131 @@ def shader_support(pack_dir: Path, *, mc_version: str, loader: str) -> dict:
     return {"installed": False, "mod": None}
 
 
-def warnings(mods_dir: Path) -> List[dict]:
+NESTED_DIRS = ("META-INF/jars/", "META-INF/jarjar/")  # Fabric/Quilt, NeoForge/Forge jar-in-jar
+
+
+def _norm_id(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+LOADER_IDS = {"forge", "neoforge", "minecraft", "fabricloader", "fabric", "java", "quiltloader", "quilt", "javafml"}
+
+
+def _declared_needs(z):
+    """Mod ids a jar itself says it can't run without, or None if it doesn't say."""
+    names = set(z.namelist())
+    needs, said = set(), False
+    try:
+        if "fabric.mod.json" in names:
+            said = True
+            needs |= set((json.loads(z.read("fabric.mod.json").decode("utf-8", "replace"), strict=False).get("depends") or {}))
+        if "quilt.mod.json" in names:
+            said = True
+            q = json.loads(z.read("quilt.mod.json").decode("utf-8", "replace"), strict=False).get("quilt_loader") or {}
+            for d in q.get("depends") or []:
+                d = d if isinstance(d, dict) else {"id": d}
+                if not d.get("optional"):
+                    needs.add(d.get("id"))
+    except (ValueError, AttributeError, TypeError):
+        pass
+    for toml in ("META-INF/mods.toml", "META-INF/neoforge.mods.toml"):
+        if toml not in names:
+            continue
+        said = True
+        entry = None
+        for line in z.read(toml).decode("utf-8", "replace").splitlines() + ["[[end]]"]:
+            if re.match(r"\s*\[", line):
+                if entry and entry.get("id") and (entry.get("mandatory") or entry.get("required")):
+                    needs.add(entry["id"])
+                entry = {} if re.match(r"\s*\[\[\s*dependencies", line) else None
+                continue
+            if entry is None:
+                continue
+            m = re.match(r'\s*(modId|mandatory|type)\s*=\s*"?([^"#\s]+)"?', line)
+            if m:
+                key, val = m.group(1), m.group(2).lower()
+                if key == "modId":
+                    entry["id"] = m.group(2)
+                elif key == "mandatory":
+                    entry["mandatory"] = val == "true"
+                elif key == "type":
+                    entry["required"] = val == "required"
+    if not said:
+        return None
+    return sorted({_norm_id(n) for n in needs if n} - LOADER_IDS)
+
+
+def _same_mod(slug_id: str, mod_id: str) -> bool:
+    """A Modrinth slug and a mod id that name the same mod ("architecturyapi" / "architectury")."""
+    a, b = sorted((slug_id, mod_id), key=len)
+    return a == b or (len(a) >= 5 and b.startswith(a))
+
+
+def _declared_ids(z) -> Set[str]:
+    """Mod ids a jar says it is (or stands in for): fabric.mod.json id/provides,
+    quilt.mod.json, and the [[mods]] entries of (neoforge.)mods.toml."""
+    ids = set()
+    names = set(z.namelist())
+    try:
+        if "fabric.mod.json" in names:
+            m = json.loads(z.read("fabric.mod.json").decode("utf-8", "replace"), strict=False)
+            ids |= {m.get("id")} | set(m.get("provides") or [])
+        if "quilt.mod.json" in names:
+            q = (json.loads(z.read("quilt.mod.json").decode("utf-8", "replace"), strict=False).get("quilt_loader") or {})
+            ids |= {q.get("id")} | {p if isinstance(p, str) else (p or {}).get("id") for p in q.get("provides") or []}
+    except (ValueError, AttributeError, TypeError):
+        pass
+    for toml in ("META-INF/mods.toml", "META-INF/neoforge.mods.toml"):
+        if toml in names:
+            section = None
+            for line in z.read(toml).decode("utf-8", "replace").splitlines():
+                head = re.match(r"\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$", line)
+                if head:
+                    section = head.group(1)
+                    continue
+                got = re.match(r'\s*modId\s*=\s*"([^"]+)"', line)
+                if got and section == "mods":
+                    ids.add(got.group(1))
+    return {_norm_id(i) for i in ids if i}
+
+
+def _inside(path: Path, sha: str) -> dict:
+    """What a jar carries and declares, remembered per jar: {"h": SHA-1s of the mods
+    inside it (jar-in-jar), "ids": mod ids it and those declare}."""
+    import infocache
+    import io
+    import zipfile
+    known = infocache.nested(sha)
+    if isinstance(known, dict):
+        return known
+    hashes, ids, needs = [], set(), None
+    try:
+        with zipfile.ZipFile(path) as z:
+            ids |= _declared_ids(z)
+            needs = _declared_needs(z)
+            for n in z.namelist():
+                if n.endswith(".jar") and n.startswith(NESTED_DIRS) and z.getinfo(n).file_size < 64 * 1024 * 1024:
+                    data = z.read(n)
+                    hashes.append(hashlib.sha1(data).hexdigest())
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(data)) as inner:
+                            ids |= _declared_ids(inner)
+                    except zipfile.BadZipFile:
+                        pass
+    except (zipfile.BadZipFile, OSError, KeyError):
+        pass
+    info = {"h": hashes, "ids": sorted(ids), "needs": needs}
+    infocache.put_nested(sha, info)
+    return info
+
+
+def warnings(mods_dir: Path, loader: Optional[str] = None) -> List[dict]:
     """Problems Modrinth's dependency data can see: a required mod missing or turned off,
-    and two installed mods marked incompatible with each other."""
+    and two installed mods marked incompatible with each other.
+
+    Not counted as missing: mods another mod carries inside itself (jar-in-jar), and
+    dependencies listed for a different loader (a version made for Fabric and NeoForge
+    lists the needs of both)."""
     jars = _jars(mods_dir, include_disabled=True)
     if not jars:
         return []
@@ -677,6 +800,11 @@ def warnings(mods_dir: Path) -> List[dict]:
             disabled.add(v["project_id"])
         else:
             enabled[v["project_id"]] = v
+    on = {h: _inside(p, h) for h, p in by_hash.items() if not p.name.endswith(DISABLED)}
+    inside = [n for info in on.values() for n in info["h"]]
+    carried = {v["project_id"] for v in _lookup(inside).values()} if inside else set()
+    have = set(enabled) | carried
+    local_ids = {i for info in on.values() for i in info["ids"]}  # every enabled jar, even ones Modrinth doesn't know
     problems = []
     for pid, v in enabled.items():
         for dep in v.get("dependencies") or []:
@@ -684,15 +812,34 @@ def warnings(mods_dir: Path) -> List[dict]:
             if not other or other == pid:
                 continue
             kind = dep.get("dependency_type")
-            if kind == "required" and other not in enabled:
+            if kind == "required" and other not in have:
                 problems.append({"type": "disabled" if other in disabled else "missing", "mod_id": pid, "other_id": other})
             elif kind == "incompatible" and other in enabled:
                 problems.append({"type": "conflict", "mod_id": pid, "other_id": other})
     if not problems:
         return []
     ids = sorted({p["mod_id"] for p in problems} | {p["other_id"] for p in problems})
-    titles = {p["id"]: p["title"] for p in _api("GET", "/projects", {"ids": json.dumps(ids)})}
+    projects = {p["id"]: p for p in _api("GET", "/projects", {"ids": json.dumps(ids)})}
+
+    jar_of = {v["project_id"]: h for h, v in found.items() if h in on}
+
+    def really_missing(p):
+        proj = projects.get(p["other_id"])
+        if proj is None:
+            return False  # gone from Modrinth: nothing to install anyway
+        if loader and proj.get("loaders") and loader not in proj["loaders"]:
+            return False  # needed on another loader only
+        slug = _norm_id(proj.get("slug") or "")
+        if slug in local_ids:
+            return False  # a mod with that id is here already (or one that stands in for it)
+        needs = (on.get(jar_of.get(p["mod_id"])) or {}).get("needs")
+        if needs is not None and not any(_same_mod(slug, n) for n in needs):
+            return False  # Modrinth lists it, but the mod's own file doesn't need it
+        return True
+    problems = [p for p in problems if p["type"] == "conflict" or really_missing(p)]
+    if not problems:
+        return []
     for p in problems:
-        p["mod"] = titles.get(p["mod_id"], p["mod_id"])
-        p["other"] = titles.get(p["other_id"], p["other_id"])
+        p["mod"] = (projects.get(p["mod_id"]) or {}).get("title", p["mod_id"])
+        p["other"] = (projects.get(p["other_id"]) or {}).get("title", p["other_id"])
     return sorted(problems, key=lambda p: (p["type"], p["mod"].lower(), p["other"].lower()))
