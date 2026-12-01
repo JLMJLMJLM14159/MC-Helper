@@ -66,6 +66,12 @@ def get_log(query, body):
     return 200, {"lines": logbuf.since(after)}
 
 
+@api("GET", "/api/downloads")
+def get_downloads(query, body):
+    import history
+    return 200, history.summary()
+
+
 @api("POST", "/api/log/clear")
 def post_log_clear(query, body):
     logbuf.clear()

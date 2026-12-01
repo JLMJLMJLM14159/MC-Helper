@@ -125,6 +125,27 @@ def take(sha1: Optional[str], dst: Path) -> bool:
         return True
 
 
+def keep(path: Path, sha1: str) -> bool:
+    """Move an already-downloaded file (whose SHA-1 is `sha1`) into the cache, so the next
+    try uses it instead of downloading it again. False if it wasn't kept."""
+    with _lock:
+        if not sha1 or not path.is_file():
+            return False
+        target = _cache() / sha1
+        if target.exists():
+            return False
+        try:
+            os.replace(path, target) if _same_drive(path.parent, _cache()) else shutil.move(str(path), str(target))
+        except OSError:
+            return False
+        names = _names()
+        names.setdefault(path.name, [])
+        if sha1 not in names[path.name]:
+            names[path.name].append(sha1)
+        _save_names(names)
+        return True
+
+
 def pop_bytes(sha1: Optional[str]) -> Optional[bytes]:
     with _lock:
         if not has(sha1):

@@ -169,6 +169,21 @@ class FinalReviewMrpackTests(unittest.TestCase):
             del self.mr.versions["pk"]
         self.assertEqual(packs.list_packs(self.g), [])
 
+    def test_interrupted_install_keeps_downloaded_files(self):
+        import store
+        store.configure(self.g / "cache")
+        self.mr.files["https://cdn.modrinth.com/data/a.jar"] = b"A"
+        self.publish(make_mrpack([entry("mods/a.jar", b"A"), entry("mods/b.jar", b"B")],
+                                 {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        with self.assertRaises(mods.ModError):  # b.jar isn't on the CDN
+            mrpack.install_modpack(self.g, "pk")
+        self.assertTrue(store.has(hashlib.sha1(b"A").hexdigest()), "a.jar kept for next time")
+        self.mr.files["https://cdn.modrinth.com/data/b.jar"] = b"B"
+        del self.mr.files["https://cdn.modrinth.com/data/a.jar"]  # only b.jar needs downloading now
+        pack = mrpack.install_modpack(self.g, "pk")
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual((d / "mods" / "a.jar").read_bytes(), b"A")
+
     def test_pack_hidden_until_install_finishes(self):
         self.mr.files["https://cdn.modrinth.com/data/a.jar"] = b"A"
         self.publish(make_mrpack([entry("mods/a.jar", b"A")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))

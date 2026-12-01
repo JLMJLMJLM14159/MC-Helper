@@ -247,6 +247,7 @@
     </div>
     <div id="pack-area" hidden></div>
     <div id="log-area" hidden>
+      <p id="dl-totals" class="muted" style="margin: 0 0 8px; font-size: 13px;"></p>
       <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
         <div class="row" role="group" aria-label="Show">
           <button data-log="all" aria-pressed="true">All</button>
@@ -595,7 +596,7 @@ function selectTab(k) {
   $('log-area').hidden = k !== 'log';
   $('pack-area').hidden = k !== 'pack';
   $('browse-area').hidden = k === 'log' || k === 'pack';
-  if (k === 'log') { $('shader-banner').hidden = true; renderLog(); return; }
+  if (k === 'log') { $('shader-banner').hidden = true; renderLog(); loadDownloadTotals(); return; }
   if (k === 'pack') { $('shader-banner').hidden = true; renderPackTab(); return; }
   if (k !== 'mod') $('warnings').hidden = true;
   page = 1;
@@ -809,6 +810,13 @@ const two = (n) => String(n).padStart(2, '0');
 const logTime = (t) => { const d = new Date(t * 1000); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
 const visibleLog = () => logLines.filter((l) => logFilter === 'all' || l.source === logFilter);
 const logText = (l) => `${logTime(l.time)} [${l.source}] ${l.text}`;
+
+async function loadDownloadTotals() {
+  try {
+    const d = await call('GET', '/api/downloads');
+    $('dl-totals').textContent = `Downloaded through Firefox: today ${fmtBytes(d.today)} · last 7 days ${fmtBytes(d.week)} · last 30 days ${fmtBytes(d.month)}`;
+  } catch (_) { $('dl-totals').textContent = ''; }
+}
 
 function renderLog() {
   const box = $('log');

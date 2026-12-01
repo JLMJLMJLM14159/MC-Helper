@@ -223,9 +223,25 @@ def _install(game_dir: Path, parsed: dict, title, progress, source) -> dict:
                                             "files": link_files, "overrides": link_overrides}})
         os.rename(pack_dir, root / folder)
     except BaseException:
+        _keep_downloaded(pack_dir, link_files)
         shutil.rmtree(pack_dir, ignore_errors=True)  # brand-new folder, never held user data
         raise
     return packs.get_pack(game_dir, folder)
+
+
+def _keep_downloaded(pack_dir: Path, link_files: dict) -> None:
+    """An install stopped part-way: keep the files already downloaded, so installing
+    again only fetches the rest."""
+    import store
+    kept = 0
+    for rel, sha in link_files.items():
+        try:
+            kept += store.keep(pack_dir.joinpath(*PurePosixPath(rel).parts), sha)
+        except OSError:
+            pass
+    if kept:
+        import logbuf
+        logbuf.add("helper", f"Kept {kept} downloaded files — installing again only fetches the rest")
 
 
 # ---------------------------------------------------------------------------

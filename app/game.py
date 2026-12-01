@@ -347,7 +347,11 @@ def _play() -> None:
         settings = dict(packs_api.packs.DEFAULT_SETTINGS, **(pack.get("settings") or {}))
         if settings.get("width") and settings.get("height"):
             version.resolution = (int(settings["width"]), int(settings["height"]))
+        install_started = time.time()
+        relay.GAME_METER.begin(0)  # count only what this Play downloads
         env = version.install(watcher=_Progress(loaders.LOADER_NAMES.get(pack["loader"], "Minecraft")))
+        import history
+        history.record(f"game files for {pack['name']}", relay.GAME_METER.snapshot()["done"], time.time() - install_started)
         memory = settings.get("memory") or config.load_config(CONFIG_PATH).get("memory") or "4G"
         extra = split_jvm_args(settings.get("jvm_args") or "")
         # PortableMC puts the Java program first; options go right after it.

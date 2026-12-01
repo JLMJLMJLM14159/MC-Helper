@@ -11,6 +11,10 @@ import relay  # noqa: E402
 
 relay.install_into_portablemc()
 
+import tempfile  # noqa: E402
+import history  # noqa: E402
+history.configure(Path(tempfile.mkdtemp()) / "downloads.json")  # tests never touch the real log folder
+
 
 class FakeWorker:
     """Plays the Firefox extension: answers relay jobs from a routes dict.

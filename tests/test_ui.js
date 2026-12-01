@@ -86,6 +86,7 @@ async function withPage(apiState, fn, viewport) {
     QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/project') return json(PROJECT);
     if (u.pathname === '/api/settings') return json({ parallel: 6 });
+    if (u.pathname === '/api/downloads') return json({ today: 52428800, week: 1073741824, month: 2147483648, days: [] });
     if (u.pathname === '/api/elsewhere') return json({ making: ELSEWHERE_MAKING, exists: true, title: 'Play Survival+', count: 4123, size: 734003200,
       command: 'curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt', command_other: 'curl --parallel …',
       ready: 0, missing: ['abc'], missing_count: 4123, inbox: 'C:/mc-helper/inbox', list_dir: 'C:/mc-helper/download-elsewhere' });
@@ -467,6 +468,7 @@ const tests = {
       await page.getByRole('tab', { name: 'Log' }).click();
       await page.getByText('Started: Installing Sodium').waitFor({ timeout: 3000 });
       await page.getByText('Setting user: Steve').waitFor({ timeout: 3000 });
+      await page.getByText('Downloaded through Firefox: today 50.0 MB · last 7 days 1.00 GB · last 30 days 2.00 GB').waitFor({ timeout: 3000 });
       assert.ok(await page.locator('#log .log-error', { hasText: 'HTTP 500' }).isVisible());
       await page.getByRole('button', { name: 'Game', exact: true }).click();
       assert.ok(await page.getByText('Started: Installing Sodium').isHidden());
