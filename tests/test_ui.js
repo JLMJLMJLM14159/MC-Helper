@@ -269,13 +269,21 @@ const tests = {
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs/delete').body, { folder: 'survival' });
     });
   },
-  async 'no packs shows the create form and disables play'() {
+  async 'no packs: no jump to the create form; choose create, browse or more'() {
     PACKS = { selected: null, packs: [] };
     try {
       await withPage(state({ pack: null }), async (page) => {
-        await page.getByText('Create your first modpack').waitFor({ timeout: 3000 });
-        assert.ok(await page.locator('#new-name').isVisible());
+        await page.getByText("You don't have a modpack yet.").waitFor({ timeout: 3000 });
+        await page.waitForTimeout(800);
+        assert.ok(await page.locator('#newpack-area').isHidden(), 'the create form is not opened by itself');
         assert.ok(await page.getByRole('button', { name: /Play/ }).isDisabled());
+        await page.getByRole('button', { name: 'Browse modpacks' }).click();
+        await page.getByRole('heading', { name: 'Browse modpacks' }).waitFor({ timeout: 3000 });
+        assert.ok(await page.locator('#newpack-area').isHidden(), 'still browsing after the pack list reloads');
+        await page.getByRole('button', { name: '← Back to my modpacks' }).click();
+        await page.getByRole('button', { name: '+ Create new modpack' }).first().click();
+        await page.getByRole('heading', { name: 'Create a modpack' }).waitFor({ timeout: 3000 });
+        assert.ok(await page.locator('#cancel-new').isVisible(), 'can go back');
       });
     } finally { PACKS = null; }
   },

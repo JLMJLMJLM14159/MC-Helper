@@ -358,6 +358,14 @@
       <p class="muted" style="font-size: 13px; margin: 8px 0 0;">Also saved in logs\mc-helper.log in the MC Helper folder.</p>
     </div>
     <div id="browse-area">
+    <div id="no-pack" class="banner" hidden>
+      <p style="margin: 0 0 8px;"><b>You don't have a modpack yet.</b> Make your own, or pick a ready-made one from Modrinth.</p>
+      <div class="row">
+        <button id="no-pack-new" class="primary">+ Create new modpack</button>
+        <button id="no-pack-browse">Browse modpacks</button>
+        <button id="no-pack-choose">Import or more…</button>
+      </div>
+    </div>
     <div id="modpack-bar" class="row" hidden style="margin-bottom: 8px;">
       <button id="modpack-back">← Back to my modpacks</button>
       <h2 style="margin: 0;">Browse modpacks</h2>
@@ -470,6 +478,7 @@ function render() {
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
   $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
   document.querySelector('[role=tab][data-kind=mod]').hidden = isVanilla();
+  $('no-pack').hidden = !!pack || kind === 'modpack';
   $('choose-pack-name').textContent = pack ? pack.name : 'No modpack yet';
   $('choose-pack-sub').textContent = pack ? `Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader] || pack.loader}` : '';
   $('no-ext').hidden = !!state.extension_connected;
@@ -574,7 +583,6 @@ async function loadPacks() {
     packList = packs;
     selectedFolder = selected;
     if (!$('chooser-area').hidden && typeof renderChooser === 'function') renderChooser();
-    if (!packs.length && $('newpack-area').hidden) openNewPack(true);
   } catch (e) { showError(e.message); }
 }
 
@@ -614,6 +622,9 @@ document.querySelectorAll('[data-loader]').forEach((b) => b.addEventListener('cl
 }));
 $('new-version').addEventListener('change', checkLoaders);
 $('cancel-new').addEventListener('click', () => openChooser());
+$('no-pack-new').addEventListener('click', () => openNewPack(false));
+$('no-pack-browse').addEventListener('click', () => selectTab('modpack'));
+$('no-pack-choose').addEventListener('click', () => openChooser());
 $('choose-pack').addEventListener('click', () => openChooser());
 $('modpack-back').addEventListener('click', () => openChooser());
 
