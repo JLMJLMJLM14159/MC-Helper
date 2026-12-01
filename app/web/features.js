@@ -758,7 +758,7 @@ function drawQueue() {
     } else if (it.progress && (it.progress.done || it.progress.bytes)) {
       const pr = it.progress;
       status = el('div', { class: 'sub' }, `Paused part-way: ${pr.total > 1 ? `${pr.done} of ${pr.total} files` : ''}`
-        + (pr.bytes ? `${pr.total > 1 ? ' · ' : ''}${fmtBytes(pr.bytes)} downloaded` : '') + ' — kept for when it carries on',
+        + (pr.bytes ? `${pr.total > 1 ? ' · ' : ''}${fmtBytes(pr.bytes)} downloaded` : '') + ' (kept)',
         bar((pr.done || 0) / Math.max(pr.total || 1, 1)));
     }
     return el('li', { class: 'mod' + (it.running ? ' current' : '') },
