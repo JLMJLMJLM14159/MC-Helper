@@ -373,3 +373,65 @@ class FileCountTests(GameTestBase):
         self.assertEqual(game.STATE["files"], {"done": 1203, "total": 4084})
         w.handle(DownloadCompleteEvent())
         self.assertIsNone(game.STATE["files"])
+
+
+class StopTests(GameTestBase):
+    def tearDown(self):
+        relay.RELAY.reset_cancel()
+
+    def test_stop_during_install_ends_as_stopped_not_error(self):
+        game.RELAY_CONNECTED = lambda: True
+        PlayTests._store_session(self, {})
+        from portablemc.standard import DownloadError
+
+        class FakeVersion:
+            auth_session = None
+            resolution = None
+            def install(self, watcher=None):
+                game.stop()  # the user presses Stop while files download
+                raise DownloadError([])
+
+        orig_v = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: True
+        game.make_version = lambda pack, work_dir: FakeVersion()
+        try:
+            game.play()
+        finally:
+            MicrosoftAuthSession.validate = orig_v
+        self.assertIsNone(game.STATE["error"])
+        self.assertEqual(game.STATE["status"], "Stopped")
+        self.assertFalse(game.STATE["busy"])
+
+    def test_play_clears_an_old_stop(self):
+        relay.RELAY.cancel_all()
+        game.RELAY_CONNECTED = lambda: True
+        game.play()  # not signed in: fails for that reason, but must reset the stop first
+        self.assertFalse(relay.RELAY.cancelled())
+
+    def test_stop_closes_running_game(self):
+        import sys, time
+        r = game.LogRunner()
+        p = r.process_create([sys.executable, "-c", "import time; print('running', flush=True); time.sleep(60)"], Path("."))
+        game.CURRENT_RUNNER[0] = r
+        game.STATE["running"] = True
+        t = time.time()
+        game.stop()
+        r.process_wait(p)
+        self.assertLess(time.time() - t, 15)
+        self.assertIsNotNone(p.returncode)
+
+
+class StopRouteTests(unittest.TestCase):
+    def test_stop_route_and_content_task_marked_stopped(self):
+        import server, mods_api, tasks, mods
+        mods_api.RUN = lambda fn: fn()
+        tasks.finish()
+
+        def work(progress):
+            relay.RELAY.cancel_all()
+            raise mods.ModError("Stopped")
+        status, _ = mods_api._background("Installing…", work)
+        snap = tasks.snapshot()
+        self.assertEqual((snap["error"], snap["stopped"]), (None, True))
+        self.assertEqual(server.API[("POST", "/api/stop")]({}, {})[0], 200)
+        relay.RELAY.reset_cancel()

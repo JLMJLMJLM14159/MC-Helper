@@ -36,7 +36,7 @@ STATE: dict = {}
 
 def reset_state() -> None:
     STATE.clear()
-    STATE.update(busy=False, status="", progress=None, error=None, crash=None, files=None)
+    STATE.update(busy=False, status="", progress=None, error=None, crash=None, files=None, running=False)
 
 
 _crash_path = [None]
@@ -112,12 +112,14 @@ def split_jvm_args(text: str) -> list:
 class LogRunner(StandardRunner):
     """Runs Minecraft and copies its output into the log (and the black window)."""
 
+    exit_code = 0
+    process = None   # kept so the Stop button can close the game
+
     def process_create(self, args, work_dir):
         import subprocess
-        return subprocess.Popen(args, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", bufsize=1)
-
-    exit_code = 0
+        self.process = subprocess.Popen(args, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, encoding="utf-8", errors="replace", bufsize=1)
+        return self.process
 
     def process_wait(self, process) -> None:
         try:
@@ -258,6 +260,37 @@ class _Progress(Watcher):
             _set(progress=None, files=None)
 
 
+CURRENT_RUNNER = [None]   # the LogRunner of the game that's running, if any
+_stop_game = [False]
+
+
+def stop() -> None:
+    """Stop button: close a running Minecraft, or cancel downloads/installs in progress."""
+    import subprocess
+    r = CURRENT_RUNNER[0]
+    proc = getattr(r, "process", None)
+    if STATE.get("running") and proc is not None and proc.poll() is None:
+        _stop_game[0] = True
+        logbuf.add("helper", "Stop: closing Minecraft")
+        proc.terminate()
+
+        def make_sure():
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        threading.Thread(target=make_sure, daemon=True).start()
+        return
+    logbuf.add("helper", "Stop: cancelling downloads")
+    relay.RELAY.cancel_all()
+    if STATE.get("busy"):
+        _set(status="Stopping…")
+
+
+def _stopped() -> None:
+    _set(status="Stopped", error=None, progress=None, files=None)
+
+
 def make_version(pack: dict, work_dir: Path):
     return loaders.make_version(pack, GAME_DIR, work_dir)
 
@@ -267,6 +300,8 @@ def play() -> None:
         if STATE["busy"]:
             return
         STATE.update(busy=True, error=None, progress=None, status="Starting…", crash=None)
+    relay.RELAY.reset_cancel()
+    _stop_game[0] = False
     RUN(_play)
 
 
@@ -312,25 +347,41 @@ def _play() -> None:
         env.jvm_args[1:1] = [f"-Xmx{memory}"] + extra
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
+        if relay.RELAY.cancelled():
+            _stopped()
+            return
         started = time.time()
         runner = LogRunner()
+        CURRENT_RUNNER[0] = runner
+        _set(running=True)
         try:
             env.run(runner)
         finally:
+            CURRENT_RUNNER[0] = None
+            _set(running=False)
             try:
                 packs_api.packs.add_play_time(GAME_DIR, _folder, time.time() - started)
-            except (OSError, ValueError):
+            except (OSError, ValueError, AttributeError):
                 pass
+        if _stop_game[0]:
+            _set(status=f"Minecraft was closed with Stop ({pack['name']})")
+            return
         _check_crash(work_dir, started - 1, runner.exit_code)
         if not STATE.get("crash"):
             _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:
+        if relay.RELAY.cancelled():
+            _stopped()
+            return
         if not RELAY_CONNECTED():
             msg = relay.NOT_CONNECTED_MSG
         else:
             msg = f"{len(e.errors)} files failed to download through Firefox — click Play to try again"
         _set(error=msg, status="", progress=None)
     except Exception as e:  # show anything unexpected on the page
+        if relay.RELAY.cancelled():
+            _stopped()
+            return
         _set(error=_friendly(e, "Couldn't start Minecraft"), status="")
     finally:
         _set(busy=False)
@@ -405,6 +456,12 @@ def post_skin_reset(query, body):
 @api("GET", "/api/crash")
 def get_crash(query, body):
     return 200, {"crash": STATE.get("crash"), "text": crash_report_text()}
+
+
+@api("POST", "/api/stop")
+def post_stop(query, body):
+    stop()
+    return 200, {"ok": True}
 
 
 @api("POST", "/api/play")

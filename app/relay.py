@@ -119,6 +119,30 @@ class Relay:
         self._lock = threading.Lock()
         self.connected_window = connected_window
         self.last_seen = 0.0
+        self._cancel = threading.Event()
+
+    # -- Stop button --------------------------------------------------------
+    def cancel_all(self) -> None:
+        """Fail every waiting/running request with "Stopped" and refuse new ones until
+        reset_cancel() (called when the next action starts)."""
+        self._cancel.set()
+        with self._lock:
+            pending = list(self._pending.items())
+            self._pending.clear()
+        for _job_id, slot in pending:
+            slot["result"] = RelayError("Stopped")
+            slot["event"].set()
+        while True:
+            try:
+                self._jobs.get_nowait()
+            except queue.Empty:
+                break
+
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    def reset_cancel(self) -> None:
+        self._cancel.clear()
 
     def heartbeat(self) -> None:
         self.last_seen = time.time()
@@ -133,6 +157,8 @@ class Relay:
         Fails at once if the extension isn't connected, and as soon as it goes silent.
         `timeout` counts from when the extension picks the job up, not from queueing.
         """
+        if self._cancel.is_set():
+            raise RelayError("Stopped")
         if not self.connected():
             raise RelayError(NOT_CONNECTED_MSG)
         job_id = uuid.uuid4().hex

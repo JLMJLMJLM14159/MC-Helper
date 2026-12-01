@@ -64,6 +64,7 @@
   button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
   button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+  button.stop { background: var(--err-text); color: var(--card); border-color: transparent; font-weight: 600; }
   button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
   button.chosen { background: var(--accent); color: var(--accent-text); border-color: transparent; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0; }
@@ -181,16 +182,16 @@
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
       <div id="pct" class="muted" hidden style="white-space: pre-line;"></div>
-      <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
-    </section>
-    <section class="card" id="downloads-card">
-      <h2 style="margin: 0 0 6px;">Downloads</h2>
-      <div id="task" hidden>
+      <div id="task" hidden style="width: 100%;">
         <div id="task-label" class="muted"></div>
         <div class="bar" style="max-width: none;"><div></div></div>
       </div>
-      <p id="task-idle" class="muted" style="margin: 0; font-size: 13px;">Nothing downloading.</p>
-      <div class="row" style="margin-top: 10px; font-size: 13px;">
+      <div id="task-done" class="muted" hidden></div>
+      <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
+    </section>
+    <section class="card" id="downloads-card">
+      <h2 style="margin: 0 0 6px; font-size: 15px;">Download speed</h2>
+      <div class="row" style="font-size: 13px;">
         <label class="muted">Parallel downloads <input id="parallel" type="number" min="1" max="32" style="width: 4.5em;"></label>
         <button id="parallel-save">Save</button>
       </div>
@@ -340,7 +341,15 @@ function render() {
   if (state.account && !state.signing_in && showSignin && state.status && state.status.startsWith('Signed in')) showSignin = false;
 
   if (typeof renderCrash === 'function') renderCrash();
-  $('play').disabled = !!state.busy || !state.account || !state.extension_connected || !pack;
+  const working = !!state.busy || !!(state.task && state.task.active);
+  $('play').classList.toggle('stop', working);
+  $('play').classList.toggle('primary', !working);
+  if (working) {
+    $('play').textContent = '■ Stop';
+    $('play').disabled = false;
+  } else {
+    $('play').disabled = !state.account || !state.extension_connected || !pack;
+  }
   $('status').textContent = state.status || (state.account ? '' : 'Sign in to play.');
   const p = state.progress;
   const b = state.bytes;
@@ -491,6 +500,12 @@ $('paste-btn').addEventListener('click', async () => {
 
 // ---------- play ----------
 $('play').addEventListener('click', async () => {
+  if ($('play').classList.contains('stop')) {
+    if (state.running && !confirm('Force-close Minecraft? Anything not saved in the game will be lost.')) return;
+    try { await call('POST', '/api/stop'); } catch (e) { showError(e.message); }
+    poll();
+    return;
+  }
   pageError = null;
   $('play').disabled = true;
   try { await call('POST', '/api/play'); } catch (e) { showError(e.message); }
@@ -768,7 +783,7 @@ $('log-clear').addEventListener('click', async () => {
 function renderTask() {
   const t = state.task || {};
   $('task').hidden = !t.active;
-  $('task-idle').hidden = !!t.active;
+  if (t.active) $('task-done').hidden = true;
   if (t.active) {
     const tb = t.bytes;
     const transfer = fmtTransfer(tb);
@@ -792,6 +807,8 @@ function renderTask() {
   if (!t.active && t.seq !== undefined && t.seq !== handledTaskSeq) {
     handledTaskSeq = t.seq;
     if (t.error) showError(t.error);
+    $('task-done').textContent = t.stopped ? 'Stopped.' : '';
+    $('task-done').hidden = !t.stopped;
     if (kind === 'modpack') loadPacks();  // a new pack was created and selected
     if (!$('elsewhere-area').hidden) loadElsewhere();
     refreshContent();

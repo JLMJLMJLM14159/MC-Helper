@@ -257,3 +257,31 @@ class BatchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 relay.set_parallel(bad)
         relay.set_parallel(relay.DEFAULT_PARALLEL)
+
+
+class CancelTests(unittest.TestCase):
+    def test_cancel_fails_waiting_jobs_and_new_ones_until_reset(self):
+        import threading, time
+        r = relay.Relay()
+        r.heartbeat()
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("e", self._try(r)))
+        t.start()
+        time.sleep(0.3)
+        t0 = time.time()
+        r.cancel_all()
+        t.join(3)
+        self.assertLess(time.time() - t0, 2)
+        self.assertEqual(str(out["e"]), "Stopped")
+        self.assertTrue(r.cancelled())
+        with self.assertRaises(relay.RelayError):
+            r.submit("GET", "https://x.test/b", {}, None, timeout=5)
+        self.assertIsNone(r.next_job(0), "queue emptied")
+        r.reset_cancel()
+        self.assertFalse(r.cancelled())
+
+    def _try(self, r):
+        try:
+            r.submit("GET", "https://x.test/a", {}, None, timeout=30)
+        except relay.RelayError as e:
+            return e

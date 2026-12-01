@@ -173,7 +173,7 @@ const tests = {
   async 'play disabled while busy and shows progress'() {
     await withPage(state({ busy: true, status: 'Downloading 4000 files through Firefox…', progress: 0.42 }), async (page) => {
       await page.getByText('Downloading 4000 files').waitFor({ timeout: 3000 });
-      assert.ok(await page.getByRole('button', { name: /Play/ }).isDisabled());
+      assert.ok(await page.getByRole('button', { name: '■ Stop' }).isEnabled(), 'Play turns into an enabled Stop');
       await page.getByText('42.0%').waitFor({ timeout: 3000 });
     });
   },
@@ -662,6 +662,40 @@ const tests = {
       assert.ok(doc2, 'still no page scroll on the Log tab');
       assert.ok(await page.locator('#play').isVisible(), 'Play stays on screen');
     }, { width: 1366, height: 680 });
+  },
+  async 'stop while downloading cancels without asking'() {
+    await withPage(state({ busy: true, status: 'Downloading 4084 files through Firefox…', progress: 0.1 }), async (page, posts) => {
+      await page.getByRole('button', { name: '■ Stop' }).click();
+      await page.waitForTimeout(200);
+      assert.ok(posts.some((p) => p.path === '/api/stop'));
+      assert.deepStrictEqual(await page.evaluate(() => window.__confirms), []);
+    });
+  },
+  async 'stop while minecraft runs asks first'() {
+    await withPage(state({ busy: true, running: true, status: 'Minecraft is running (Survival+)' }), async (page, posts) => {
+      await page.getByRole('button', { name: '■ Stop' }).click();
+      await page.waitForTimeout(200);
+      const confirms = await page.evaluate(() => window.__confirms);
+      assert.ok(confirms[0] && confirms[0].includes('Force-close Minecraft'), confirms.join('|'));
+      assert.ok(posts.some((p) => p.path === '/api/stop'));
+    });
+  },
+  async 'one progress area: mod downloads show under Play, which becomes Stop'() {
+    await withPage(state({ task: { seq: 2, active: true, label: 'Installed Sodium', done: 1, total: 2, error: null } }), async (page, posts) => {
+      await page.locator('.play #task').getByText('Installed Sodium (1 of 2)').waitFor({ timeout: 3000 });
+      assert.strictEqual(await page.getByRole('heading', { name: 'Downloads' }).count(), 0, 'no second Downloads panel');
+      assert.ok(await page.getByRole('heading', { name: 'Download speed' }).isVisible());
+      await page.getByRole('button', { name: '■ Stop' }).click();
+      await page.waitForTimeout(200);
+      assert.ok(posts.some((p) => p.path === '/api/stop'));
+    });
+  },
+  async 'stopped downloads say so'() {
+    await withPage(state({ task: { seq: 1, active: false } }), async (page, posts, setState) => {
+      await page.waitForTimeout(600);
+      setState(state({ task: { seq: 2, active: false, label: 'Installed Sodium', done: 1, total: 2, error: null, stopped: true } }));
+      await page.getByText('Stopped.').waitFor({ timeout: 3000 });
+    });
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

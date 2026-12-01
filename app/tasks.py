@@ -8,7 +8,8 @@ import logbuf
 import relay
 
 _lock = threading.Lock()
-TASK = {"seq": 0, "active": False, "label": "", "done": 0, "total": 0, "error": None, "needs_world": None}
+TASK = {"seq": 0, "active": False, "label": "", "done": 0, "total": 0, "error": None, "needs_world": None,
+        "stopped": False}
 
 
 def start(label: str, total: int = 1) -> bool:
@@ -17,8 +18,9 @@ def start(label: str, total: int = 1) -> bool:
         if TASK["active"]:
             return False
         TASK.update(seq=TASK["seq"] + 1, active=True, label=label, done=0, total=max(total, 1),
-                    error=None, needs_world=None)
+                    error=None, needs_world=None, stopped=False)
         relay.CONTENT_METER.begin(0)
+        relay.RELAY.reset_cancel()
     logbuf.add("helper", f"Started: {label}")
     return True
 
@@ -28,11 +30,13 @@ def step(label: str, done: int, total: int) -> None:
         TASK.update(label=label, done=done, total=max(total, 1))
 
 
-def finish(error: Optional[str] = None, needs_world: Optional[dict] = None) -> None:
+def finish(error: Optional[str] = None, needs_world: Optional[dict] = None, stopped: bool = False) -> None:
     with _lock:
-        TASK.update(active=False, error=error, needs_world=needs_world)
+        TASK.update(active=False, error=None if stopped else error, needs_world=needs_world, stopped=stopped)
         label = TASK["label"]
-    if error:
+    if stopped:
+        logbuf.add("helper", f"Stopped: {label}")
+    elif error:
         logbuf.add("helper", f"Failed: {error}", "error")
     elif needs_world:
         logbuf.add("helper", "Waiting for you to pick a world for the data pack")

@@ -4,6 +4,7 @@ Installs and updates run in the background as one `tasks` task the page polls.""
 import threading
 
 import mods
+import relay
 import packs_api
 import tasks
 from server import api, STATE_PROVIDERS
@@ -67,17 +68,29 @@ def _background(label: str, work, project_id=None):
     def run():
         try:
             work(lambda lbl, done, total: tasks.step(lbl, done, total))
-            tasks.finish()
-        except mods.NeedsWorld as e:
-            tasks.finish(needs_world={"project_id": project_id, "worlds": e.worlds})
-        except (mods.ModError, ValueError) as e:
-            tasks.finish(str(e))
-        except PermissionError:
-            tasks.finish("A file is in use — close Minecraft first")
-        except Exception as e:  # keep the page informed rather than silent
-            tasks.finish(f"Something went wrong: {e}")
+            tasks.finish(stopped=relay.RELAY.cancelled())
+        except Exception as e:  # noqa: BLE001 — a Stop shows up as whatever error the work hit
+            if relay.RELAY.cancelled():
+                tasks.finish(stopped=True)
+                return
+            _finish_error(e, project_id)
+
+    tasks.TASK["needs_world"] = None
     RUN(run)
     return 200, {"started": True}
+
+
+def _finish_error(e, project_id):
+    try:
+        raise e
+    except mods.NeedsWorld as e:
+        tasks.finish(needs_world={"project_id": project_id, "worlds": e.worlds})
+    except (mods.ModError, ValueError) as e:
+        tasks.finish(str(e))
+    except PermissionError:
+        tasks.finish("A file is in use — close Minecraft first")
+    except Exception as e:  # keep the page informed rather than silent
+        tasks.finish(f"Something went wrong: {e}")
 
 
 @api("GET", "/api/installed")
