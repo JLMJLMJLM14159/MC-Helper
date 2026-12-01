@@ -150,7 +150,7 @@ def account() -> Optional[dict]:
     if not email:
         return None
     sess = _db().get(email, MicrosoftAuthSession)
-    return {"username": sess.username} if sess else None
+    return {"username": sess.username, "uuid": sess.uuid} if sess else None
 
 
 class Login:

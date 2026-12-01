@@ -718,6 +718,23 @@ const tests = {
       });
     } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; }
   },
+  async 'locked copy asks for an access key and unlocks'() {
+    const locked = { enabled: true, unlocked: false, reason: 'This copy of MC Helper needs an access key.', request: 'Steve 069a79f444e94726a5befca90e38aaf5' };
+    await withPage(state({ access: locked }), async (page, posts, setState) => {
+      await page.getByText('Access key needed').waitFor({ timeout: 3000 });
+      assert.ok(!(await page.locator('#content').isVisible()), 'content hidden while locked');
+      assert.ok(!(await page.locator('#play').isVisible()), 'play hidden while locked');
+      await page.getByRole('button', { name: 'Copy' }).click();
+      assert.deepStrictEqual(await page.evaluate(() => window.__copied), ['Steve 069a79f444e94726a5befca90e38aaf5']);
+      await page.fill('#access-key', 'MCH1.abc.def');
+      await page.getByRole('button', { name: 'Unlock' }).click();
+      await page.waitForFunction(() => true);
+      assert.ok(posts.some((p) => p.path === '/api/access/key' && p.body.key === 'MCH1.abc.def'));
+      setState(state({ access: { enabled: true, unlocked: true } }));
+      await page.locator('#content').waitFor({ state: 'visible', timeout: 4000 });
+      assert.ok(!(await page.locator('#access').isVisible()));
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

@@ -121,6 +121,9 @@
   #elsewhere-area li { margin: 10px 0; }
   .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
+  body.locked #side > section:not(#signin):not(#access), body.locked #content, body.locked #error { display: none !important; }
+  #access-request { font-family: monospace; user-select: all; background: var(--bg); padding: 6px 8px; border-radius: 6px; word-break: break-all; }
+  #access-key { width: 100%; }
 </style>
 </head>
 <body>
@@ -149,6 +152,18 @@
         <div class="row">
           <input id="paste-input" type="text" placeholder="Paste the address here">
           <button id="paste-btn">Done</button>
+        </div>
+      </div>
+    </section>
+    <section id="access" class="card" hidden>
+      <h2>Access key needed</h2>
+      <p id="access-reason" class="muted"></p>
+      <div id="access-ask" hidden>
+        <p>Send this line to the person who gave you MC Helper. They'll send back an access key:</p>
+        <div class="row"><span id="access-request"></span> <button id="access-copy">Copy</button></div>
+        <div class="row">
+          <input id="access-key" type="text" placeholder="Paste your access key (MCH1.…)" autocomplete="off">
+          <button id="access-unlock" class="primary">Unlock</button>
         </div>
       </div>
     </section>
@@ -283,6 +298,7 @@ function showError(msg) { pageError = msg; render(); }
 let modsLoadedFor = null;   // pack folder whose mods are on screen
 let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
+let wasLocked = false;      // reload once a key unlocks the page
 let packList = [];
 let newLoader = null;
 const LOADER_NAMES = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', vanilla: 'Vanilla' };
@@ -331,6 +347,17 @@ function render() {
   const err = pageError || state.error;
   $('error').hidden = !err;
   $('error').textContent = err || '';
+
+  const access = state.access || { unlocked: true };
+  if (wasLocked && access.unlocked) { location.reload(); return; }
+  wasLocked = !access.unlocked;
+  document.body.classList.toggle('locked', !access.unlocked);
+  $('access').hidden = access.unlocked;
+  if (!access.unlocked) {
+    $('access-reason').textContent = access.reason || '';
+    $('access-ask').hidden = !access.request;
+    $('access-request').textContent = access.request || '';
+  }
 
   const acc = $('account');
   acc.replaceChildren();
@@ -499,6 +526,20 @@ $('paste-btn').addEventListener('click', async () => {
   await call('POST', '/api/login/complete', { pasted: $('paste-input').value });
   $('paste-input').value = '';
   poll();
+});
+
+// ---------- access key ----------
+$('access-unlock').addEventListener('click', async () => {
+  try {
+    await call('POST', '/api/access/key', { key: $('access-key').value });
+    $('access-key').value = '';
+  } catch (e) { $('access-reason').textContent = e.message; return; }
+  poll();
+});
+$('access-copy').addEventListener('click', () => {
+  navigator.clipboard.writeText($('access-request').textContent).then(
+    () => { $('access-copy').textContent = 'Copied'; setTimeout(() => { $('access-copy').textContent = 'Copy'; }, 1500); },
+    () => {});
 });
 
 // ---------- play ----------

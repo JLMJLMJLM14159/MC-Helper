@@ -88,7 +88,7 @@ class LoginTests(GameTestBase):
         finally:
             MicrosoftAuthSession.authenticate = orig
         self.assertIsNone(game.STATE["error"])
-        self.assertEqual(game.account(), {"username": "Steve"})
+        self.assertEqual(game.account(), {"username": "Steve", "uuid": "u"})
         self.assertEqual(config.load_config(game.CONFIG_PATH)["email"], "me@example.com")
 
 

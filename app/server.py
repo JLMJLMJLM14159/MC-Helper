@@ -34,6 +34,10 @@ API: Dict[Tuple[str, str], ApiFn] = {}
 STATE_PROVIDERS: list = []
 # Called with the raw query string when the Microsoft sign-in page reports back.
 AUTH_CALLBACK: list = []
+# Access-key lock: fns returning None (allowed) or the reason this copy is locked.
+ACCESS_GATE: list = []
+# Page actions that work while locked: signing in, the log, and entering a key.
+OPEN_PATHS = {"/api/login", "/api/login/complete", "/api/log", "/api/log/clear", "/api/access/key"}
 
 
 def api(method: str, path: str):
@@ -238,6 +242,12 @@ class Handler(BaseHTTPRequestHandler):
         if fn is None:
             self._send(404, b"not found", "text/plain")
             return
+        if path not in OPEN_PATHS:
+            for gate in ACCESS_GATE:
+                reason = gate()
+                if reason:
+                    self._json(403, {"error": reason, "locked": True})
+                    return
         try:
             data = json.loads(body) if body else {}
             q = {k: v[0] for k, v in parse_qs(query).items()}
@@ -269,6 +279,7 @@ def main() -> None:
     import worlds_api  # noqa: F401  registers API routes
     import extras_api  # noqa: F401  registers API routes
     import elsewhere_api  # noqa: F401  registers API routes
+    import access_api  # noqa: F401  registers the access-key lock
     try:
         migrated = packs.migrate_legacy(config.GAME_DIR)
     except OSError as e:

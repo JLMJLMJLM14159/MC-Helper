@@ -139,6 +139,31 @@ extension connecting) and Minecraft's own output while it runs. Use the
 Game / Helper buttons to filter, and Copy to paste it into a message when
 something goes wrong. It's also saved in logs\mc-helper.log.
 
+ACCESS KEYS (only people you choose can use your copy)
+------------------------------------------------------
+Off until you set it up. Do this on YOUR PC, in YOUR MC Helper folder:
+1. Double-click owner-tools.bat and choose 1 (Set up). This makes a secret
+   in your user folder (C:\Users\<you>\.mc-helper-owner) and locks this
+   copy to it. Back that folder up - without it you can't make new keys.
+   Your own PC is always unlocked.
+2. Choose 3 (Make a zip to share) and give people mc-helper-share.zip. It
+   leaves out your worlds, mods, settings and sign-in.
+3. When they start it and sign in, it shows a line like
+   "Steve 069a79f444e94726a5befca90e38aaf5". They send it to you.
+4. Double-click owner-tools.bat, choose 2, paste their line, and send them
+   the key it prints (optionally make it run out after some days). They
+   paste it into MC Helper once. Every key you make is also saved in
+   issued-keys.txt in that secret folder.
+A key only works for that one Minecraft account, so passing it on to a
+friend doesn't work. You can't take a key back once sent - if you need to,
+run "owner-tools.bat setup --replace" and share a new zip; every old key
+stops working.
+Limits: this stops casual sharing, not someone who edits the Python code.
+MC Helper includes PortableMC (GPL licence), so the people you give it to
+are legally allowed to change it and pass it on.
+Updating: when you unzip a new version over your folder, your lock
+(app\owner.pub) is kept, because the new zip doesn't contain one.
+
 GOOD TO KNOW
 ------------
 - Singleplayer works. Multiplayer only works if your normal connection can
