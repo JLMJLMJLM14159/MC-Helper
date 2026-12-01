@@ -672,8 +672,28 @@ function wornCape(sk) {
   return c ? c.url : null;
 }
 
+let box2d = null;  // the plain-canvas 3D view (skinbox.js), when Firefox has no WebGL
+
+function loadScript(src, ready) {
+  if (ready()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const tag = document.createElement('script');
+    tag.src = src;
+    tag.onload = resolve;
+    tag.onerror = () => reject(new Error(`${src} missing`));
+    document.head.append(tag);
+  });
+}
+
 function apply3d() {
   const sk = skinInfo || {};
+  if (box2d && sk.skin_url) {
+    const cape = view3d.preview !== undefined ? view3d.preview : wornCape(sk);
+    box2d.loadSkin(iconSrc(sk.skin_url), sk.variant === 'slim');
+    box2d.loadCape(view3d.cape && cape ? iconSrc(cape) : null);
+    box2d.setWalk(view3d.walk);
+    return;
+  }
   if (!viewer3d || !sk.skin_url) return;
   viewer3d.loadSkin(iconSrc(sk.skin_url), { model: sk.variant === 'slim' ? 'slim' : 'default' });
   const cape = view3d.preview !== undefined ? view3d.preview : wornCape(sk);
@@ -704,11 +724,23 @@ function viewerBox(sk) {
   toggles.hidden = hint.hidden = true;
   const box = el('div', { class: 'viewer-box' }, holder, toggles, hint,
     el('span', { class: 'muted', style: 'font-size: 13px;' }, sk.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms'));
-  const no3d = (why) => {
-    holder.after(el('p', { class: 'fit-note warn', style: 'max-width: 240px; text-align: center;' },
-      `3D isn't available in this Firefox, so this is a flat picture (${why}).`));
+  const showToggles = () => { toggles.hidden = hint.hidden = false; };
+  // No WebGL in this Firefox: the same player drawn with the plain 2D canvas (skinbox.js).
+  const simple3d = (why) => {
+    loadScript('/vendor/skinbox.js', () => !!window.SkinBox).then(() => {
+      if (!box2d) box2d = new window.SkinBox(220, 300);
+      window.mchBox = box2d;
+      holder.replaceChildren(box2d.canvas);
+      showToggles();
+      holder.after(el('p', { class: 'muted', style: 'font-size: 12px; max-width: 240px; text-align: center; margin: 0;' },
+        'Simple 3D view: WebGL is switched off in this Firefox.'));
+      apply3d();
+    }).catch(() => {
+      holder.after(el('p', { class: 'fit-note warn', style: 'max-width: 240px; text-align: center;' },
+        `3D isn't available in this Firefox, so this is a flat picture (${why}).`));
+    });
   };
-  if (sk.skin_url && viewerBroken) no3d(viewerBroken);
+  if (sk.skin_url && viewerBroken) simple3d(viewerBroken);
   if (sk.skin_url && !viewerBroken) {
     loadSkinview().then(() => {
       if (!viewer3d) {
@@ -721,12 +753,12 @@ function viewerBox(sk) {
         window.mchViewer = viewer3d;
       }
       holder.replaceChildren(viewer3d.canvas);
-      toggles.hidden = hint.hidden = false;
+      showToggles();
       apply3d();
-    }).catch((e) => {  // no WebGL: keep the flat picture, and say why
+    }).catch((e) => {
       viewerBroken = (e && e.message) || 'unknown problem';
-      no3d(viewerBroken);
-      call('POST', '/api/log/page', { text: `3D skin preview unavailable: ${viewerBroken}` }).catch(() => {});
+      call('POST', '/api/log/page', { text: `WebGL skin preview unavailable (${viewerBroken}) — using the simple 3D view` }).catch(() => {});
+      simple3d(viewerBroken);
     });
   }
   return box;

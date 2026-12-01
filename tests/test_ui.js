@@ -1011,7 +1011,7 @@ const tests = {
       assert.strictEqual(await page.evaluate(() => localStorage.getItem('mch-3d')), '{"cape":false,"walk":true}', 'remembered');
     });
   },
-  async '3D skin: says so (and logs why) when Firefox has no 3D'() {
+  async '3D skin without WebGL: plain-canvas 3D you can turn, and the reason is logged'() {
     const fs = require('fs');
     const data = (f) => 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'fixtures', f)).toString('base64');
     await withPage(state(), async (page, posts) => {
@@ -1022,9 +1022,15 @@ const tests = {
       await page.reload();
       await page.route('**/api/skin', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ name: 'Steve', skin_url: data('skin.png'), variant: 'classic', capes: [] }) }));
       await page.locator('#open-account').click();
-      await page.getByText("3D isn't available in this Firefox, so this is a flat picture (WebGL is switched off or blocked)").waitFor({ timeout: 8000 });
-      assert.ok(await page.locator('.viewer-holder canvas.skin-front').isVisible(), 'flat picture instead');
-      await page.waitForTimeout(200);
+      await page.getByText('Simple 3D view: WebGL is switched off in this Firefox.').waitFor({ timeout: 8000 });
+      const canvas = page.locator('.viewer-holder canvas.skinbox');
+      assert.ok(await canvas.isVisible(), 'the plain-canvas 3D view instead');
+      const yaw0 = await page.evaluate(() => window.mchBox.yaw);
+      const b = await canvas.boundingBox();
+      await page.mouse.move(b.x + 100, b.y + 150); await page.mouse.down(); await page.mouse.move(b.x + 180, b.y + 150, { steps: 5 }); await page.mouse.up();
+      assert.ok(await page.evaluate((y) => window.mchBox.yaw > y + 0.5, yaw0), 'dragging turns it');
+      await page.getByLabel('Walk').check();
+      assert.ok(await page.evaluate(() => window.mchBox.walk));
       assert.ok(posts.some((p) => p.path === '/api/log/page' && p.body.text.includes('WebGL')), 'the reason goes to the Log tab');
     });
   },

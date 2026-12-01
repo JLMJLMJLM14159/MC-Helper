@@ -26,7 +26,8 @@ import config  # noqa: E402
 LONG_POLL_SECONDS = 25.0
 # Files the page loads: bundled open-source libraries, and the page's own extra script.
 VENDOR_FILES = {"marked.umd.js": "vendor/marked.umd.js", "purify.min.js": "vendor/purify.min.js",
-                "skinview3d.bundle.js": "vendor/skinview3d.bundle.js", "features.js": "features.js"}
+                "skinview3d.bundle.js": "vendor/skinview3d.bundle.js", "skinbox.js": "skinbox.js",
+                "features.js": "features.js"}
 MAX_BODY = 512 * 1024 * 1024
 
 # API registry: (method, path) -> fn(query: dict, body: dict) -> (status, json-able)

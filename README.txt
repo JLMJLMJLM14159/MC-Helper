@@ -140,7 +140,8 @@ The Account card (top left; click it) opens a screen showing who's signed in, th
 other accounts on this computer (switch / remove / add another), and:
 - A 3D preview of your skin: drag to turn it, scroll to zoom. "Show cape"
   and "Walk" switch the cape and a walking animation on and off. Hover a cape
-  in the Cape tab to try it on. (If Firefox can't do 3D, a flat picture shows.)
+  in the Cape tab to try it on. If WebGL is switched off in Firefox (common on
+  school/work computers), a simpler 3D view drawn without WebGL is used instead.
 - Skin: upload a new 64x64 PNG (classic or slim arms) or reset to the default.
 - Cape: a preview of every cape your account owns; click one to wear it, or
   "No cape".
