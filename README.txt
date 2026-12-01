@@ -222,6 +222,10 @@ GOOD TO KNOW
   or newer). The connection to a server itself doesn't, so multiplayer only
   works if your normal connection can reach that server.
 - Settings: "Minimise Firefox when the game starts".
+- Settings: "Direct connection" makes MC Helper download and sign in by itself,
+  straight out like a normal launcher - no Firefox, no extension, no VPN. Use
+  it on a network that isn't blocked, or if you don't have the extension. It
+  stays on until you turn it off (a note at the top reminds you).
 - Pack tab -> "Use performance options" fills tuned Java options (can smooth
   out stutter; doesn't make start-up faster).
 - Keyboard: Esc = Back, / = search box.

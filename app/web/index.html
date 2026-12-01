@@ -193,6 +193,12 @@
   <div id="no-ext" class="banner warn" hidden>
     <b>Firefox helper extension not connected.</b> Load the MC Helper extension in Firefox
     (about:debugging → This Firefox → Load Temporary Add-on) and keep Firefox open.
+    <br>No extension, or don't need the VPN? Turn on <b>Direct connection</b> in Settings (left) to
+    download and sign in without Firefox.
+  </div>
+  <div id="direct-on" class="banner" hidden style="font-size: 13px;">
+    <b>Direct connection is on:</b> MC Helper isn't using Firefox or your VPN. Turn it off in Settings to go
+    through Firefox again.
   </div>
   <div id="error" class="banner err" hidden></div>
   </div>
@@ -298,6 +304,8 @@
       <label class="switch-row"><input type="checkbox" id="set-mojang-relay"> In-game Mojang through Firefox
         <span class="muted">(skins, capes, joining servers)</span></label>
       <label class="switch-row"><input type="checkbox" id="set-minimize"> Minimise Firefox when the game starts</label>
+      <label class="switch-row"><input type="checkbox" id="set-direct"> Direct connection
+        <span class="muted">(don't use Firefox or the VPN: for networks that aren't blocked, or without the extension)</span></label>
       <div class="row" style="margin-top: 10px; font-size: 13px;">
         <button id="self-update" title="Pick the new mc-helper.zip: MC Helper copies it in and restarts. Your modpacks, worlds and settings stay.">Update MC Helper…</button>
         <span id="self-update-note" class="muted"></span>
@@ -482,6 +490,7 @@ function render() {
   $('choose-pack-name').textContent = pack ? pack.name : 'No modpack yet';
   $('choose-pack-sub').textContent = pack ? `Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader] || pack.loader}` : '';
   $('no-ext').hidden = !!state.extension_connected;
+  $('direct-on').hidden = !state.direct;
   const err = pageError || state.error;
   $('error').hidden = !err;
   $('error').textContent = err || '';

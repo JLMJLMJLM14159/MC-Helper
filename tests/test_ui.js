@@ -160,8 +160,17 @@ async function withPage(apiState, fn, viewport) {
 
 const tests = {
   async 'shows banner when extension is not connected'() {
-    await withPage(state({ extension_connected: false }), async (page) => {
+    await withPage(state({ extension_connected: false }), async (page, posts, setState) => {
       await page.getByText('extension not connected', { exact: false }).waitFor({ timeout: 3000 });
+      await page.locator('#no-ext').getByText('Direct connection').waitFor({ timeout: 2000 });
+      await page.waitForTimeout(1200);
+      assert.ok(!posts.some((p) => p.path === '/api/settings' && 'direct' in p.body), 'never switched on for you');
+      await page.getByLabel(/Direct connection/).check();
+      await page.waitForTimeout(300);
+      assert.ok(posts.some((p) => p.path === '/api/settings' && p.body.direct === true));
+      setState(state({ extension_connected: true, direct: true }));
+      await page.getByText('Direct connection is on:').waitFor({ timeout: 3000 });
+      assert.ok(await page.locator('#no-ext').isHidden());
     });
   },
   async 'shows signed-in name and version'() {

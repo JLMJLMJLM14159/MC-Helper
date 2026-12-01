@@ -33,7 +33,9 @@ MIN_DOWNLOAD_SPEED = 32 * 1024  # bytes/s assumed for big files over a slow VPN
 CONNECTED_WINDOW = 30.0
 
 NOT_CONNECTED_MSG = ("Firefox helper extension not connected — open Firefox with the "
-                     "MC Helper extension loaded and keep it open")
+                     "MC Helper extension loaded and keep it open (or, without the extension, turn on "
+                     "\"Direct connection\" in Settings)")
+DIRECT_AGENT = "MCHelper/1.0 (+direct)"
 
 
 class RelayError(Exception):
@@ -178,7 +180,58 @@ class Relay:
         self.last_seen = time.time()
 
     def connected(self) -> bool:
+        """Can requests be made? (The extension is there, or Direct connection is on.)"""
+        return self.direct or self.extension_seen()
+
+    def extension_seen(self) -> bool:
         return time.time() - self.last_seen < self.connected_window
+
+    # -- Direct connection (Settings): no Firefox, no VPN --------------------
+    direct = False
+
+    def _direct(self, method: str, url: str, headers: dict, body: Optional[bytes],
+                timeout: float, meter: Optional["Meter"]) -> Tuple[int, dict, bytes]:
+        """Make the request from this program, straight out (as a normal launcher would)."""
+        import urllib.error
+        import urllib.request
+        my_lane = current_lane()
+        job_id = uuid.uuid4().hex
+        h = {k: v for k, v in (headers or {}).items() if k.lower() not in ("host", "content-length", "connection")}
+        h.setdefault("User-Agent", DIRECT_AGENT)
+        req = urllib.request.Request(url, body, h, method=method)
+        try:
+            try:
+                res = urllib.request.urlopen(req, timeout=min(timeout, 120))
+            except urllib.error.HTTPError as e:
+                res = e
+            with res:
+                chunks, got = [], 0
+                while True:
+                    if my_lane in self._cancelled:
+                        raise RelayError("Stopped")
+                    chunk = res.read(256 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    got += len(chunk)
+                    if meter is not None:
+                        meter.update(job_id, got)
+                data = b"".join(chunks)
+                out_headers = {k.lower(): v for k, v in res.headers.items()}
+                out_headers["x-final-url"] = res.geturl() if hasattr(res, "geturl") else url
+                status = res.status if hasattr(res, "status") else res.code
+        except RelayError:
+            if meter is not None:
+                meter.finish(job_id, 0)
+            raise
+        except (OSError, ValueError) as e:  # no connection, timeout, bad address…
+            if meter is not None:
+                meter.finish(job_id, 0)
+            reason = getattr(e, "reason", e)
+            raise RelayError(f"Direct connection failed: {reason} ({urllib.parse.urlsplit(url).hostname})")
+        if meter is not None:
+            meter.finish(job_id, len(data))
+        return status, out_headers, data
 
     def submit(self, method: str, url: str, headers: dict, body: Optional[bytes],
                timeout: float = 120.0, meter: Optional["Meter"] = None) -> Tuple[int, dict, bytes]:
@@ -190,6 +243,8 @@ class Relay:
         my_lane = current_lane()
         if my_lane in self._cancelled:
             raise RelayError("Stopped")
+        if self.direct:
+            return self._direct(method, url, headers, body, timeout, meter)
         if not self.connected():
             raise RelayError(NOT_CONNECTED_MSG)
         job_id = uuid.uuid4().hex

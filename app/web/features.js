@@ -907,13 +907,15 @@ function showSettings(st) {
   $('parallel').value = st.parallel;
   $('set-mojang-relay').checked = !!st.mojang_relay;
   $('set-minimize').checked = !!st.minimize_on_launch;
+  $('set-direct').checked = !!st.direct;
 }
 async function loadParallel() {
   try { showSettings(await call('GET', '/api/settings')); } catch (_) {}
 }
-for (const [id, key] of [['set-mojang-relay', 'mojang_relay'], ['set-minimize', 'minimize_on_launch']]) {
+for (const [id, key] of [['set-mojang-relay', 'mojang_relay'], ['set-minimize', 'minimize_on_launch'], ['set-direct', 'direct']]) {
   $(id).addEventListener('change', async () => {
     try { showSettings(await call('POST', '/api/settings', { [key]: $(id).checked })); } catch (e) { showError(e.message); }
+    poll();
   });
 }
 $('parallel-save').addEventListener('click', async () => {

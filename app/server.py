@@ -89,7 +89,7 @@ def post_log_clear(query, body):
     return 200, {"ok": True}
 
 
-SWITCHES = ("mojang_relay", "minimize_on_launch")  # on/off settings kept in config.json
+SWITCHES = ("mojang_relay", "minimize_on_launch", "direct")  # on/off settings kept in config.json
 
 
 def _settings() -> dict:
@@ -113,6 +113,10 @@ def post_settings(query, body):
             if k in body:
                 cfg[k] = bool(body[k])
         config.save_config(cfg)
+        if "direct" in body and relay.RELAY.direct != cfg["direct"]:
+            relay.RELAY.direct = cfg["direct"]
+            logbuf.add("helper", "Direct connection on: downloads and sign-in go straight out, not through Firefox"
+                       if cfg["direct"] else "Direct connection off: back to going through Firefox (and your VPN)")
     except ValueError as e:
         return 400, {"error": str(e)}
     return 200, _settings()
@@ -283,8 +287,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(job).encode("utf-8"), "application/json", extra)
             return
         if path == "/api/state":
-            state = {"extension_connected": self.relay_obj.connected()}
-            _note_connection(state["extension_connected"])
+            state = {"extension_connected": self.relay_obj.connected(), "direct": bool(self.relay_obj.direct)}
+            _note_connection(self.relay_obj.extension_seen())
             for provider in STATE_PROVIDERS:
                 state.update(provider())
             self._json(200, state)
@@ -432,6 +436,7 @@ def main() -> None:
     logbuf.configure(config.ROOT / "logs" / "mc-helper.log")
     try:
         relay.set_parallel(int(config.load_config().get("parallel") or relay.DEFAULT_PARALLEL))
+        relay.RELAY.direct = bool(config.load_config().get("direct"))
     except (ValueError, TypeError):
         pass
     logbuf.add("helper", "MC Helper started")

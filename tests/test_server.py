@@ -116,7 +116,7 @@ class ConfigTests(unittest.TestCase):
         from pathlib import Path
         import config
         p = Path(tempfile.mkdtemp()) / "config.json"
-        self.assertEqual(config.load_config(p), {"memory": "4G", "email": None, "pack": None, "mojang_relay": True, "minimize_on_launch": False})
+        self.assertEqual(config.load_config(p), {"memory": "4G", "email": None, "pack": None, "mojang_relay": True, "minimize_on_launch": False, "direct": False})
         config.save_config({"memory": "6G", "email": "a@b.c"}, p)
         self.assertEqual(config.load_config(p)["memory"], "6G")
 
