@@ -74,7 +74,10 @@ def _pick_version(project_id: str) -> dict:
 def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
     version = _pick_version(project_id)
     file = mods._primary_file(version)
-    data = _get(file["url"])
+    if progress:
+        progress("Downloading the modpack file…", 0, 1)
+    mods.relay.CONTENT_METER.expect(file.get("size") or 0)  # live MB / % / speed on the bar
+    data = _get(file["url"], meter=mods.relay.CONTENT_METER)
     expected = (file.get("hashes") or {}).get("sha1")
     if expected and hashlib.sha1(data).hexdigest() != expected:
         raise mods.ModError("The modpack file was corrupted (hash mismatch)")

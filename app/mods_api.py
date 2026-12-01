@@ -222,7 +222,7 @@ def post_install_modpack(query, body):
     def work(progress):
         pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress)
         packs_api.select(pack["folder"])
-    return _background("Getting the modpack…", work)
+    return _background("Downloading the modpack file…", work)
 
 
 @api("POST", "/api/open-folder")

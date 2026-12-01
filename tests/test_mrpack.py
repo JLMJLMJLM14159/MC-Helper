@@ -57,7 +57,11 @@ class MrpackTests(unittest.TestCase):
                  entry("mods/server-only.jar", b"SV", client="unsupported")]
         self.publish(make_mrpack(files, {"minecraft": "1.21.1", "fabric-loader": "0.16.9"},
                                  overrides={"config/sodium.json": "{}"}, client_overrides={"options.txt": "fov:90"}))
+        mrpack.mods.relay.CONTENT_METER.begin(0)
         pack = mrpack.install_modpack(self.g, "pk", progress=lambda *a: self.calls.append(a))
+        self.assertEqual(self.calls[0], ("Downloading the modpack file…", 0, 1))
+        # the modpack file itself counts on the bar, as well as the mods
+        self.assertGreater(mrpack.mods.relay.CONTENT_METER.snapshot()["done"], len(b"SO") + len(b"RP"))
         self.assertEqual((pack["name"], pack["mc_version"], pack["loader"], pack["loader_version"]),
                          ("Cool Pack", "1.21.1", "fabric", "0.16.9"))
         d = packs.pack_dir(self.g, pack["folder"])
@@ -170,7 +174,7 @@ class FinalReviewMrpackTests(unittest.TestCase):
         self.publish(make_mrpack([entry("mods/a.jar", b"A")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
         seen = []
         mrpack.install_modpack(self.g, "pk", progress=lambda *a: seen.append(packs.list_packs(self.g)))
-        self.assertEqual(seen, [[]])
+        self.assertEqual(seen, [[], []])  # modpack file, then a.jar: never visible yet
         self.assertEqual([p["name"] for p in packs.list_packs(self.g)], ["Cool Pack"])
         self.assertEqual([p.name for p in (self.g / "packs").iterdir() if p.name.startswith(".")], [])
 

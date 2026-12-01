@@ -378,9 +378,9 @@ const tests = {
       bytes: { done: 13002342, total: 42048000, speed: 3250585 } } }), async (page) => {
       await page.getByText('Installed Sodium 0.6.0 (1 of 2) · 12.4 MB / 40.1 MB · 30.9% · 3.1 MB/s').waitFor({ timeout: 3000 });
     });
-    await withPage(state({ task: { seq: 1, active: true, label: 'Getting the modpack…', done: 0, total: 1, error: null,
-      bytes: { done: 13002342, total: 0, speed: 0 } } }), async (page) => {
-      await page.getByText('Getting the modpack… (0 of 1) · 12.4 MB').waitFor({ timeout: 3000 });
+    await withPage(state({ task: { seq: 1, active: true, label: 'Downloading the modpack file…', done: 0, total: 1, error: null,
+      bytes: { done: 13002342, total: 42048000, speed: 102400 } } }), async (page) => {
+      await page.getByText('Downloading the modpack file… (0 of 1) · 12.4 MB / 40.1 MB · 30.9% · 100 KB/s').waitFor({ timeout: 3000 });
     });
   },
   async 'new pack can be vanilla'() {
