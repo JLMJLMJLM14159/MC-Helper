@@ -44,6 +44,11 @@ def _pack():
     return work_dir, {"mc_version": pack["mc_version"], "loader": pack["loader"]}
 
 
+def _pack_name() -> str:
+    sel = packs_api.selected()
+    return sel[1]["name"] if sel else "this modpack"
+
+
 def _kind(query_or_body) -> str:
     kind = str(query_or_body.get("kind") or "mod")
     if kind not in mods.KIND_FOLDERS:
@@ -63,24 +68,132 @@ def _guarded(fn):
     return wrapper
 
 
-def _background(label: str, work, project_id=None):
-    """Start `work(progress)` as the one content task; returns an API response."""
-    if not tasks.start(label, 1):
-        return 409, {"error": BUSY}
+# ---- the queue: content jobs wait their turn instead of "a download is already running" ----
+_qlock = threading.RLock()
+QUEUE: list = []        # [{"id", "label", "work", "project_id", "cleanup"}] waiting, in order
+FAILED: list = []       # recent queued jobs that failed: [{"label", "error"}]
+PAUSE = {"reason": None}  # None, "stopped" (Stop was pressed) or "world" (a data pack needs a world)
 
+
+def _background(label: str, work, project_id=None, cleanup=None):
+    """Run `work(progress)` as the content task now, or queue it if one is running.
+    Returns an API response. `cleanup()` runs if the job is removed from the queue."""
+    with _qlock:
+        busy = tasks.TASK.get("active") or (QUEUE and not PAUSE["reason"])
+        if busy or not tasks.start(label, 1):
+            item = {"id": uuid.uuid4().hex[:8], "label": label, "work": work,
+                    "project_id": project_id, "cleanup": cleanup}
+            QUEUE.append(item)
+            return 200, {"queued": True, "id": item["id"], "position": len(QUEUE)}
+    _launch(label, work, project_id)
+    return 200, {"started": True}
+
+
+def _launch(label, work, project_id, queued=False):
     def run():
+        stopped = False
         try:
             work(lambda lbl, done, total: tasks.step(lbl, done, total))
-            tasks.finish(stopped=relay.RELAY.cancelled())
+            stopped = relay.RELAY.cancelled()
+            tasks.finish(stopped=stopped)
         except Exception as e:  # noqa: BLE001 — a Stop shows up as whatever error the work hit
             if relay.RELAY.cancelled():
+                stopped = True
                 tasks.finish(stopped=True)
-                return
-            _finish_error(e, project_id)
+            else:
+                _finish_error(e, project_id)
+                if queued and not tasks.TASK.get("needs_world"):
+                    import logbuf
+                    err = tasks.TASK.get("error") or str(e)
+                    with _qlock:
+                        FAILED.append({"label": label, "error": err})
+                        del FAILED[:-20]
+                    logbuf.add("helper", f"Queued job failed: {label} — {err}", "error")
+        _after(stopped)
 
     tasks.TASK["needs_world"] = None
     RUN(run)
-    return 200, {"started": True}
+
+
+def _after(stopped: bool) -> None:
+    """A content task ended: start the next queued job unless the queue is paused."""
+    with _qlock:
+        if stopped:
+            PAUSE["reason"] = "stopped" if QUEUE else None
+        elif tasks.TASK.get("needs_world"):
+            PAUSE["reason"] = "world" if QUEUE else None
+        elif PAUSE["reason"] == "world":
+            PAUSE["reason"] = None  # the data pack went into its world: carry on
+        if PAUSE["reason"] or not QUEUE or tasks.TASK.get("active"):
+            return
+        item = QUEUE[0]
+        if not tasks.start(item["label"], 1):
+            return
+        QUEUE.pop(0)
+    _launch(item["label"], item["work"], item["project_id"], queued=True)
+
+
+def queue_snapshot() -> dict:
+    with _qlock:
+        return {"items": [{"id": q["id"], "label": q["label"]} for q in QUEUE],
+                "paused": PAUSE["reason"], "failed": list(FAILED)}
+
+
+@api("GET", "/api/queue")
+def get_queue(query, body):
+    return 200, queue_snapshot()
+
+
+@api("POST", "/api/queue/remove")
+def post_queue_remove(query, body):
+    with _qlock:
+        item = next((q for q in QUEUE if q["id"] == body.get("id")), None)
+        if item is None:
+            return 400, {"error": "That's no longer in the queue"}
+        QUEUE.remove(item)
+        if not QUEUE:
+            PAUSE["reason"] = None
+    if item.get("cleanup"):
+        item["cleanup"]()
+    return 200, queue_snapshot()
+
+
+@api("POST", "/api/queue/move")
+def post_queue_move(query, body):
+    """Move one job to position `to` (0 = next)."""
+    with _qlock:
+        item = next((q for q in QUEUE if q["id"] == body.get("id")), None)
+        if item is None:
+            return 400, {"error": "That's no longer in the queue"}
+        try:
+            to = max(0, min(int(body.get("to", 0)), len(QUEUE) - 1))
+        except (TypeError, ValueError):
+            return 400, {"error": "Bad position"}
+        QUEUE.remove(item)
+        QUEUE.insert(to, item)
+    return 200, queue_snapshot()
+
+
+@api("POST", "/api/queue/clear")
+def post_queue_clear(query, body):
+    with _qlock:
+        dropped = list(QUEUE)
+        QUEUE.clear()
+        FAILED.clear()
+        PAUSE["reason"] = None
+    for item in dropped:
+        if item.get("cleanup"):
+            item["cleanup"]()
+    return 200, queue_snapshot()
+
+
+@api("POST", "/api/queue/resume")
+def post_queue_resume(query, body):
+    with _qlock:
+        PAUSE["reason"] = None
+    relay.RELAY.reset_cancel()
+    _after(False)
+    return 200, queue_snapshot()
 
 
 def _finish_error(e, project_id):
@@ -144,8 +257,11 @@ def post_install(query, body):
     world = body.get("world")
     world = str(world) if world is not None else None
     target = body.get("target") if body.get("target") in ("new", "world") else None
-    return _background("Starting download…", lambda progress: mods.install_content(
-        pack_dir, project_id, kind=kind, world=world, target=target, progress=progress, **p), project_id)
+    title = str(body.get("title") or "")[:80]
+    label = f"Install {title} into {_pack_name()}" if title else "Starting download…"
+    return _background(label, lambda progress: mods.install_content(
+        pack_dir, project_id, kind=kind, world=world, target=target, progress=progress,
+        mc_version=p["mc_version"], loader=p["loader"]), project_id)
 
 
 @api("POST", "/api/remove")
@@ -223,7 +339,8 @@ def post_install_modpack(query, body):
     def work(progress):
         pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress)
         packs_api.select(pack["folder"])
-    return _background("Downloading the modpack file…", work)
+    title = str(body.get("title") or "")[:80]
+    return _background(f"Install the modpack {title}" if title else "Downloading the modpack file…", work)
 
 
 @api("POST", "/api/open-folder")
@@ -277,8 +394,6 @@ def post_import_modpack(query, body):
 def post_import_modpack_file(query, stream, length):
     """The .mrpack file itself as the request body, saved to disk as it arrives."""
     import mrpack
-    if tasks.TASK.get("active"):
-        return 409, {"error": BUSY}
     UPLOADS.mkdir(parents=True, exist_ok=True)
     path = UPLOADS / f"import-{uuid.uuid4().hex[:8]}.mrpack"
     try:
@@ -300,7 +415,7 @@ def post_import_modpack_file(query, stream, length):
         finally:
             path.unlink(missing_ok=True)
         packs_api.select(pack["folder"])
-    status, obj = _background("Importing the modpack…", work)
+    status, obj = _background("Importing a .mrpack file", work, cleanup=lambda: path.unlink(missing_ok=True))
     if status != 200:
         path.unlink(missing_ok=True)
     return status, obj
@@ -358,7 +473,12 @@ def post_modpack_unlink(query, body):
 @api("POST", "/api/task/dismiss")
 def post_task_dismiss(query, body):
     tasks.dismiss()
+    with _qlock:
+        if PAUSE["reason"] == "world":
+            PAUSE["reason"] = None
+    _after(False)
     return 200, {"ok": True}
 
 
-STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot()})
+STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot(),
+                                "queue": {"count": len(QUEUE), "paused": PAUSE["reason"], "failed": len(FAILED)}})

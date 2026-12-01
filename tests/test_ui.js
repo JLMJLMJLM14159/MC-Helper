@@ -194,7 +194,7 @@ const tests = {
       await page.getByText('Iris Shaders').waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Install' }).click();
       await page.waitForTimeout(300);
-      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'mod', project_id: 'P1' });
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'mod', project_id: 'P1', title: 'Iris Shaders' });
     });
   },
   async 'pack selector lists packs and selects'() {
@@ -357,7 +357,7 @@ const tests = {
       await page.getByRole('button', { name: 'Install modpack' }).first().click();
       await page.waitForTimeout(300);
       assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).kind, 'modpack');
-      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body, { project_id: 'P1' });
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body, { project_id: 'P1', title: 'Iris Shaders' });
       assert.ok(await page.locator('#mods').isHidden(), 'no installed list on the modpack tab');
       await page.getByRole('button', { name: '← Back to my modpacks' }).click();
       await page.getByRole('heading', { name: 'Choose a modpack' }).waitFor({ timeout: 3000 });
@@ -426,10 +426,10 @@ const tests = {
         await page.getByText('Terrain pack — best used in a new world').waitFor({ timeout: 3000 });
         await page.getByRole('button', { name: 'Use in a new world' }).click();
         await page.waitForTimeout(200);
-        assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'new' });
+        assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'new', title: 'Iris Shaders' });
         await page.getByRole('button', { name: 'Add to a world…' }).click();
         await page.waitForTimeout(200);
-        assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'world' });
+        assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'world', title: 'Iris Shaders' });
         await page.getByRole('button', { name: 'Show files' }).click();
         await page.waitForTimeout(200);
         assert.deepStrictEqual(posts.find((p) => p.path === '/api/open-folder').body, { which: 'new-world-datapacks' });
@@ -679,6 +679,28 @@ const tests = {
       ELSEWHERE_MAKING = { active: false, error: null };
     });
   },
+  async 'queue: installs wait in line and can be reordered and removed'() {
+    let queue = { items: [{ id: 'a', label: 'Install Sodium into Survival+' }, { id: 'b', label: 'Install Iris into Survival+' }], paused: null, failed: [{ label: 'Install Nope into Survival+', error: 'No version of this mod' }] };
+    await withPage(state({ task: { seq: 2, active: true, label: 'Downloading lithium.jar', done: 0, total: 1, error: null }, queue: { count: 2, paused: null, failed: 1 } }), async (page, posts) => {
+      await page.route('**/api/queue**', (r) => {
+        const u = new globalThis.URL(r.request().url());
+        if (u.pathname === '/api/queue/move') queue = { ...queue, items: [queue.items[1], queue.items[0]] };
+        if (u.pathname === '/api/queue/remove') queue = { ...queue, items: queue.items.filter((i) => i.id !== r.request().postDataJSON().id) };
+        return r.fulfill({ contentType: 'application/json', body: JSON.stringify(queue) });
+      });
+      await page.route('**/api/install', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ queued: true, position: 3 }) }));
+      await page.locator('#results li', { hasText: 'Iris Shaders' }).getByRole('button', { name: 'Install', exact: true }).click();
+      await page.getByRole('button', { name: 'Queued (#3)' }).waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: /Queue \(2 waiting, 1 failed\)/ }).click();
+      await page.getByText('Now: Downloading lithium.jar').waitFor({ timeout: 3000 });
+      await page.locator('#queue-list li').first().getByText('Install Sodium into Survival+').waitFor({ timeout: 3000 });
+      await page.getByText('No version of this mod').waitFor({ timeout: 2000 });
+      await page.getByRole('button', { name: 'Move Install Iris into Survival+ up' }).click();
+      await page.locator('#queue-list li').first().getByText('Install Iris into Survival+').waitFor({ timeout: 3000 });
+      await page.getByRole('button', { name: 'Remove Install Sodium into Survival+' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('#queue-list li').length === 1, null, { timeout: 3000 });
+    });
+  },
   async 'parallel downloads setting saves'() {
     await withPage(state(), async (page, posts) => {
       await page.locator('#parallel').fill('16');
@@ -797,7 +819,7 @@ const tests = {
   try {
     await waitForServer();
     for (const [name, fn] of Object.entries(tests)) {
-      try { await fn(); console.log('ok   ', name); } catch (e) { failed++; console.log('FAIL ', name, '\n     ', e.message.split('\n').slice(0, 4).join(' / ')); }
+      try { await fn(); console.log('ok   ', name); } catch (e) { failed++; console.log('FAIL ', name, '\n     ', e.message.split('\n').slice(0, 12).join(' / ')); }
     }
   } finally {
     srv.kill();

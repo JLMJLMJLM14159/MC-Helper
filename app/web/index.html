@@ -187,6 +187,7 @@
     </section>
     <section class="card play">
       <button id="play" class="primary">▶ Play</button>
+      <button id="queue-btn" class="link" hidden>Queue</button>
       <button id="play-elsewhere" class="link" title="Get a list of the game's files to download on another network">Download elsewhere…</button>
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
@@ -223,6 +224,7 @@
     <div id="skin-area" hidden></div>
     <div id="elsewhere-area" hidden></div>
     <div id="chooser-area" hidden></div>
+    <div id="queue-area" hidden></div>
     <div id="newpack-area" hidden>
       <button id="cancel-new">← Back</button>
       <h2>Create a modpack</h2>
@@ -342,7 +344,7 @@ function el(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') n.className = v;
     else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v);
+    else if (v != null) n.setAttribute(k, v);  // null = leave the attribute off
   }
   for (const c of children) if (c != null) n.append(c);
   return n;
@@ -389,6 +391,10 @@ function render() {
   if (state.account && !state.signing_in && showSignin && state.status && state.status.startsWith('Signed in')) showSignin = false;
 
   if (typeof renderCrash === 'function') renderCrash();
+  const q = state.queue || {};
+  $('queue-btn').hidden = !(q.count || q.failed || q.paused);
+  $('queue-btn').textContent = `Queue (${q.count || 0} waiting${q.paused ? ', paused' : ''}${q.failed ? `, ${q.failed} failed` : ''})`;
+  if (!$('queue-area').hidden && typeof renderQueue === 'function') renderQueue();
   const working = !!state.busy || !!(state.task && state.task.active);
   $('play').classList.toggle('stop', working);
   $('play').classList.toggle('primary', !working);
@@ -713,8 +719,10 @@ async function removeItem(m) {
 async function contentAction(method, path, body) {
   pageError = null;
   $('world-picker').hidden = true;
-  try { await call(method, path, body); } catch (e) { showError(e.message); }
+  let r = null;
+  try { r = await call(method, path, body); } catch (e) { showError(e.message); }
   poll();
+  return r;  // { started } or { queued, position } when something else is running
 }
 
 $('update-all').addEventListener('click', () => contentAction('POST', '/api/update-all', { kind }));
@@ -760,9 +768,9 @@ async function search(p = 1) {
         const extra = r.worldgen ? el('div', { class: 'sub badge up' }, 'Terrain pack — best used in a new world') : null;
         const toNew = el('button', {}, r.installed ? 'In new-world folder' : 'Use in a new world');
         if (r.installed) toNew.disabled = true;
-        toNew.addEventListener('click', () => { toNew.disabled = true; contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'new' }); });
+        toNew.addEventListener('click', async () => { toNew.disabled = true; if ((await contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'new', title: r.title }))?.queued) toNew.textContent = 'Queued'; });
         const toWorld = el('button', {}, 'Add to a world…');
-        toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world' }));
+        toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world', title: r.title }));
         list.append(el('li', { class: 'mod' }, icon(r.icon_url),
           el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), sub, extra),
           el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld, elsewhereFor(k, r.project_id, 'Elsewhere…')));
@@ -772,8 +780,9 @@ async function search(p = 1) {
       if (r.installed && k !== 'modpack') btn.disabled = true;
       btn.addEventListener('click', () => {
         btn.disabled = true; btn.textContent = 'Installing…';
-        if (k === 'modpack') contentAction('POST', '/api/install-modpack', { project_id: r.project_id });
-        else contentAction('POST', '/api/install', { kind: k, project_id: r.project_id });
+        (k === 'modpack' ? contentAction('POST', '/api/install-modpack', { project_id: r.project_id, title: r.title })
+          : contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, title: r.title }))
+          .then((res) => { if (res && res.queued) btn.textContent = `Queued (#${res.position})`; });
       });
       list.append(el('li', { class: 'mod' }, icon(r.icon_url),
         el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), el('div', { class: 'sub' }, r.description)),

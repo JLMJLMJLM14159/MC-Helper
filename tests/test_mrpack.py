@@ -284,9 +284,11 @@ class ExportImportTests(unittest.TestCase):
             self.assertEqual(list(mods_api.UPLOADS.iterdir()), [])
             self.assertEqual(post(b"")[0], 411)
             tasks.start("busy", 1)
-            self.assertEqual(post(data)[0], 409)
+            self.assertEqual(post(data)[0], 200)  # waits in the queue
+            self.assertEqual(len(list(mods_api.UPLOADS.iterdir())), 1)
+            server.API[("POST", "/api/queue/clear")]({}, {})
             tasks.finish()
-            self.assertEqual(list(mods_api.UPLOADS.iterdir()), [])
+            self.assertEqual(list(mods_api.UPLOADS.iterdir()), [], "removing it from the queue deletes the upload")
         finally:
             srv.shutdown()
 

@@ -28,7 +28,7 @@ function safeUrl(url) {
 function closeOverlays() {
   const c = $('content');
   c.classList.remove('overlay');
-  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area']) $(id).hidden = true;
+  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area']) $(id).hidden = true;
   c.querySelectorAll(':scope > [data-hidden-by-overlay]').forEach((n) => { n.hidden = false; n.removeAttribute('data-hidden-by-overlay'); });
 }
 
@@ -83,8 +83,9 @@ function renderDetails() {
   const installBtn = el('button', { class: 'primary' }, dv.kind === 'modpack' ? 'Install modpack' : 'Install');
   installBtn.addEventListener('click', () => {
     installBtn.disabled = true;
-    if (dv.kind === 'modpack') contentAction('POST', '/api/install-modpack', { project_id: p.id });
-    else contentAction('POST', '/api/install', { kind: dv.kind, project_id: p.id });
+    (dv.kind === 'modpack' ? contentAction('POST', '/api/install-modpack', { project_id: p.id, title: p.title })
+      : contentAction('POST', '/api/install', { kind: dv.kind, project_id: p.id, title: p.title }))
+      .then((res) => { if (res && res.queued) installBtn.textContent = `Queued (#${res.position})`; });
   });
   const elsewhereBtn = elsewhereFor(dv.kind, p.id);
   const links = [['Source', p.source_url], ['Issues', p.issues_url], ['Wiki', p.wiki_url], ['Discord', p.discord_url]]
@@ -681,3 +682,59 @@ function renderChooser() {
     el('h3', {}, 'Your modpacks'),
     rows.length ? el('ul', { id: 'chooser-list' }, ...rows) : el('p', { class: 'muted' }, 'No modpacks yet.'));
 }
+
+// ---------- download queue ----------
+let queueData = null;
+let queueLoading = false;
+async function openQueue() {
+  showOverlay('queue-area');
+  await loadQueue();
+}
+async function loadQueue() {
+  if (queueLoading) return;
+  queueLoading = true;
+  try { queueData = await call('GET', '/api/queue'); } catch (e) { showError(e.message); }
+  queueLoading = false;
+  drawQueue();
+}
+// Called from render() every poll while the queue is open: refresh when the counts change.
+let queueSig = '';
+function renderQueue() {
+  const q = state.queue || {};
+  const sig = `${q.count}|${q.paused}|${q.failed}|${state.task && state.task.seq}`;
+  if (sig !== queueSig) { queueSig = sig; loadQueue(); }
+}
+async function queueAction(path, body) {
+  try { queueData = await call('POST', path, body || {}); } catch (e) { showError(e.message); }
+  drawQueue();
+  poll();
+}
+function drawQueue() {
+  const area = $('queue-area');
+  const q = queueData || { items: [], failed: [], paused: null };
+  const t = state.task || {};
+  const head = [el('button', { onclick: () => { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); } }, '← Back'),
+    el('h2', {}, 'Download queue')];
+  const now = t.active ? el('p', {}, 'Now: ', el('b', {}, t.label || 'working…')) : el('p', { class: 'muted' }, 'Nothing is downloading right now.');
+  const paused = q.paused ? el('div', { class: 'banner warn' },
+    q.paused === 'stopped' ? 'Paused because you pressed Stop. ' : 'Paused until you pick a world for the data pack (or cancel). ',
+    el('button', { class: 'primary', onclick: () => queueAction('/api/queue/resume') }, 'Resume')) : null;
+  const n = q.items.length;
+  const rows = q.items.map((it, i) => el('li', { class: 'mod' },
+    el('span', { class: 'count' }, `${i + 1}.`),
+    el('div', { class: 'grow' }, el('div', { class: 'title' }, it.label)),
+    el('button', { title: 'Do this next', disabled: i === 0 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: 0 }) }, 'Next'),
+    el('button', { title: 'Move up', 'aria-label': `Move ${it.label} up`, disabled: i === 0 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: i - 1 }) }, '↑'),
+    el('button', { title: 'Move down', 'aria-label': `Move ${it.label} down`, disabled: i === n - 1 ? '' : null, onclick: () => queueAction('/api/queue/move', { id: it.id, to: i + 1 }) }, '↓'),
+    el('button', { 'aria-label': `Remove ${it.label}`, onclick: () => queueAction('/api/queue/remove', { id: it.id }) }, 'Remove')));
+  const failed = (q.failed || []).length ? el('div', {}, el('h3', {}, 'Failed'),
+    el('ul', {}, ...q.failed.map((f) => el('li', { class: 'mod' }, el('div', { class: 'grow' },
+      el('div', { class: 'title' }, f.label), el('div', { class: 'sub' }, f.error)))))) : null;
+  area.replaceChildren(...head, now, paused || '',
+    el('h3', {}, `Waiting (${n})`),
+    n ? el('ul', { id: 'queue-list' }, ...rows) : el('p', { class: 'muted' }, 'Nothing waiting. Click Install on more things while a download runs and they\'ll line up here.'),
+    failed || '',
+    (n || (q.failed || []).length) ? el('div', { class: 'row', style: 'margin-top: 10px;' },
+      el('button', { onclick: () => { if (confirm('Remove everything from the queue?')) queueAction('/api/queue/clear'); } }, 'Clear queue')) : '');
+}
+$('queue-btn').addEventListener('click', openQueue);

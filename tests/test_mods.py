@@ -236,6 +236,7 @@ class ModsApiTests(unittest.TestCase):
         packs_api.CONFIG_PATH = self.g / "config.json"
         mods_api.RUN = lambda fn: fn()  # background work runs inline in tests
         tasks.finish()
+        mods_api.QUEUE.clear(); mods_api.FAILED.clear(); mods_api.PAUSE["reason"] = None
         self.mr = FakeModrinth()
         mods.SUBMIT = self.mr
         self.mr.add("sodium", "Sodium", "so-1", "sodium-1.jar", b"SO1")
@@ -262,13 +263,43 @@ class ModsApiTests(unittest.TestCase):
         self.assertTrue(found["hits"][0]["installed"])
         self.assertEqual((found["page"], found["pages"]), (1, 1))
 
-    def test_second_download_refused_while_one_runs(self):
+    def test_second_download_waits_in_the_queue(self):
+        p = self.select_new()
+        self.mr.add("iris", "Iris", "i1", "iris.jar", b"I")
+        self.mr.add("lith", "Lithium", "l1", "lithium.jar", b"L")
+        self.tasks.start("busy", 1)
+        status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
+        self.assertEqual((status, body["queued"], body["position"]), (200, True, 1))
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "iris", "title": "Iris"})
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "lith", "title": "Lithium"})
+        q = self.call("GET", "/api/queue")[1]
+        self.assertEqual([i["label"] for i in q["items"]], ["Install Sodium into P", "Install Iris into P", "Install Lithium into P"])
+        # rearrange and delete
+        self.call("POST", "/api/queue/move", body={"id": q["items"][2]["id"], "to": 0})
+        q = self.call("GET", "/api/queue")[1]
+        self.assertEqual([i["label"] for i in q["items"]][0], "Install Lithium into P")
+        self.call("POST", "/api/queue/remove", body={"id": q["items"][1]["id"]})  # Sodium
+        self.assertEqual(len(self.call("GET", "/api/queue")[1]["items"]), 2)
+        # the running job ends: the queue runs by itself, in order
+        self.tasks.finish()
+        self.mods_api._after(False)
+        mods_dir = self.g / "packs" / p["folder"] / "mods"
+        self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "lithium.jar"])
+        self.assertEqual(self.call("GET", "/api/queue")[1]["items"], [])
+
+    def test_stop_pauses_the_queue_and_failures_are_listed(self):
         self.select_new()
         self.tasks.start("busy", 1)
-        status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium"})
-        self.assertEqual(status, 409)
-        self.assertEqual(body["error"], "Another download is still running")
-        self.tasks.finish()
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "nope", "title": "Missing"})
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
+        self.tasks.finish(stopped=True)
+        self.mods_api._after(True)  # Stop was pressed
+        q = self.call("GET", "/api/queue")[1]
+        self.assertEqual((q["paused"], len(q["items"])), ("stopped", 2))
+        self.call("POST", "/api/queue/resume")
+        q = self.call("GET", "/api/queue")[1]
+        self.assertEqual((q["paused"], q["items"]), (None, []))
+        self.assertEqual([f["label"] for f in q["failed"]], ["Install Missing into P"])
 
     def test_datapack_needing_world_reported_on_task(self):
         p = self.select_new()
