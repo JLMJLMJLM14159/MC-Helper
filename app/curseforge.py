@@ -13,7 +13,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Optional
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import mods
 import mrpack
@@ -89,11 +89,28 @@ def _download(f: dict):
         names = [n for n, digests in store._names().items() if kept in digests and not n.startswith("curseforge-")]
         if data is not None:
             return (names[0] if names else f"{f['projectID']}-{f['fileID']}.jar"), data
-    url = DOWNLOAD.format(p=f["projectID"], f=f["fileID"])
-    status, headers, data = _get(url)
-    final = _final(headers) or url
     tried = []
-    if status != 200:
+    if not _SITE_BLOCKED[0]:
+        url = DOWNLOAD.format(p=f["projectID"], f=f["fileID"])
+        status, headers, data = _get(url)
+        final = _final(headers) or url
+    else:
+        status, final, data = 0, "", b""  # the website turned us away earlier: go straight to the file servers
+    if status != 200 and (_SITE_BLOCKED[0] or urlsplit(final).hostname == "www.curseforge.com"):
+        if status:
+            tried.append(_why(final, status, data))
+            _SITE_BLOCKED[0] = True
+        # Ask CFWidget for the file's name, then fetch it straight from the file servers.
+        name = _name_from_cfwidget(f, tried)
+        if name:
+            fid = int(f["fileID"])
+            for host in CDN_HOSTS:
+                final = f"https://{host}/files/{fid // 1000}/{fid % 1000}/{quote(name, safe='')}"
+                status, headers, data = _get(final)
+                if status == 200:
+                    break
+                tried.append(_why(final, status, data))
+    elif status != 200:
         tried.append(_why(final, status, data))
         # The file server said no: CurseForge keeps the same file on two servers, try the other.
         parts = urlsplit(final)
@@ -117,6 +134,33 @@ def _download(f: dict):
 
 
 CDN_HOSTS = ("mediafilez.forgecdn.net", "edge.forgecdn.net")
+CFWIDGET = "https://api.cfwidget.com/{p}"
+_SITE_BLOCKED = [False]   # www.curseforge.com showed a bot check during this import
+_CFWIDGET: dict = {}      # project id -> {file id: file name}
+
+
+def _name_from_cfwidget(f: dict, tried: list):
+    """The file's name from CFWidget (a public service listing every file of a CurseForge
+    project), so it can be downloaded from the file servers without the website."""
+    pid = int(f["projectID"])
+    if pid not in _CFWIDGET:
+        try:
+            status, _h, data = _get(CFWIDGET.format(p=pid))
+        except mods.ModError as e:
+            tried.append(f"api.cfwidget.com: {e}")
+            return None
+        if status != 200:
+            tried.append(_why(CFWIDGET.format(p=pid), status, data))
+            return None
+        try:
+            files = json.loads(data).get("files") or []
+        except ValueError:
+            files = []
+        _CFWIDGET[pid] = {int(x["id"]): x.get("name") for x in files if x.get("id")}
+    name = _CFWIDGET[pid].get(int(f["fileID"]))
+    if not name:
+        tried.append("api.cfwidget.com doesn't list that file")
+    return name
 
 
 class FileFailed(mods.ModError):
@@ -148,6 +192,8 @@ def _why(url: str, status: int, data: bytes) -> str:
 def install(game_dir: Path, source, progress=None) -> dict:
     """source: a path or bytes of the CurseForge zip. Makes a new pack and returns it."""
     z = zipfile.ZipFile(source if isinstance(source, (str, Path)) else io.BytesIO(source))
+    _SITE_BLOCKED[0] = False  # try the website again for each import
+    _CFWIDGET.clear()
     try:
         info = parse(z)
         name = packs._check_name(info["name"])

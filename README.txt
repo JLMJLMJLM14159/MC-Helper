@@ -39,7 +39,10 @@ mods, settings and worlds. Click "Choose modpack..." (left side) to:
 - "Browse modpacks" on Modrinth,
 - "Import .mrpack / CurseForge zip" - this always makes a NEW modpack from the
   file (any size); it never adds to the one you have selected. CurseForge
-  files are downloaded from the CurseForge website through Firefox.
+  files are downloaded from the CurseForge website through Firefox; if its
+  bot check turns your VPN away, MC Helper gets the file names from CFWidget
+  (api.cfwidget.com, a public CurseForge file list) and downloads straight
+  from CurseForge's file servers (needs extension 0.9.0).
 The list shows each pack's icon and when you last played it; sort it by
 last played, name or newest.
 - Fabric: Minecraft 1.14 and newer. NeoForge: 1.20.1 and newer.

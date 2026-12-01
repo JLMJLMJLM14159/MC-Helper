@@ -379,8 +379,8 @@ class ModsApiTests(unittest.TestCase):
         p = self.select_new()
         self.mr.add("iris", "Iris", "i1", "iris.jar", b"I")
         self.mr.add("lith", "Lithium", "l1", "lithium.jar", b"L")
-        with self.mods_api._qlock:  # hold the queue so the installs line up first
-            self.mods_api.PAUSE["reason"] = "stopped"
+        with self.mods_api._qlock:  # something else is "running", so the installs line up first
+            self.mods_api._running[0] = {"id": "busy"}
             for pid, title in (("sodium", "Sodium"), ("iris", "Iris"), ("lith", "Lithium")):
                 status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": pid, "title": title})
                 self.assertEqual((status, body["queued"]), (200, True))
@@ -388,6 +388,7 @@ class ModsApiTests(unittest.TestCase):
         self.assertEqual([i["label"] for i in q["items"]], ["Install Sodium into P", "Install Iris into P", "Install Lithium into P"])
         self.call("POST", "/api/queue/move", body={"id": q["items"][2]["id"], "to": 0})
         self.call("POST", "/api/queue/remove", body={"id": q["items"][0]["id"]})  # Sodium
+        self.mods_api._running[0] = None  # the other one finished
         self.call("POST", "/api/queue/resume")  # runs inline here, in order
         mods_dir = self.g / "packs" / p["folder"] / "mods"
         self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "lithium.jar"])
@@ -446,9 +447,10 @@ class ModsApiTests(unittest.TestCase):
     def test_failures_are_listed(self):
         self.select_new()
         with self.mods_api._qlock:
-            self.mods_api.PAUSE["reason"] = "stopped"
+            self.mods_api._running[0] = {"id": "busy"}
             self.call("POST", "/api/install", body={"kind": "mod", "project_id": "nope", "title": "Missing"})
             self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
+        self.mods_api._running[0] = None
         q = self.call("POST", "/api/queue/resume")[1]
         self.assertEqual((q["paused"], q["items"]), (None, []))
         self.assertEqual([f["label"] for f in q["failed"]], ["Install Missing into P"])

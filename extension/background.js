@@ -45,6 +45,8 @@ const ALLOWED_HOSTS = [
   'www.curseforge.com',
   'mediafilez.forgecdn.net',
   'edge.forgecdn.net',
+  // CurseForge file names when the website's bot check turns the VPN away.
+  'api.cfwidget.com',
 ];
 
 // Headers fetch() won't let us set (or that we shouldn't forward).

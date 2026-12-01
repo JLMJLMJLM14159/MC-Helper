@@ -38,6 +38,8 @@ class FakeCF:
 
     def __call__(self, method, url, headers, body, timeout=120, meter=None):
         self.calls.append(url)
+        if not url.startswith("https://www.curseforge.com/api/v1/mods/"):
+            return 404, {}, b""
         parts = url.split("/")
         key = (int(parts[-4]), int(parts[-2]))
         if key not in self.files:
@@ -101,8 +103,8 @@ class CurseForgeTests(unittest.TestCase):
                     return 403, {"x-final-url": url}, b"<html><title>Just a moment...</title>"
                 return FakeCF.__call__(s, method, url, headers, body)
         mods.SUBMIT = CF({(3, 30): ("three.jar", b"THREE")})
-        pack = curseforge.install_any(self.g, cf_zip([{"projectID": 1, "fileID": 10}, {"projectID": 2, "fileID": 20},
-                                                      {"projectID": 3, "fileID": 30}]))
+        pack = curseforge.install_any(self.g, cf_zip([{"projectID": 1, "fileID": 10}, {"projectID": 3, "fileID": 30},
+                                                      {"projectID": 2, "fileID": 20}]))
         d = packs.pack_dir(self.g, pack["folder"])
         self.assertEqual((d / "mods" / "one.jar").read_bytes(), b"ONE", "got it from the other file server")
         self.assertTrue((d / "mods" / "three.jar").is_file(), "the rest of the pack is still made")
@@ -111,6 +113,32 @@ class CurseForgeTests(unittest.TestCase):
         msg = curseforge.missing_message(pack)
         self.assertIn("https://www.curseforge.com/projects/2 (file 20)", msg)
         self.assertIn("www.curseforge.com said HTTP 403", msg)
+
+    def test_website_bot_check_goes_round_via_cfwidget(self):
+        calls = []
+
+        def submit(method, url, headers, body, timeout=120, meter=None):
+            calls.append(url)
+            if url.startswith("https://www.curseforge.com/"):
+                return 403, {"x-final-url": url}, b"<title>Just a moment...</title>"
+            if url == "https://api.cfwidget.com/1367308":
+                return 200, {}, json.dumps({"files": [{"id": 7129617, "name": "MalfuCombatDatapack-1.21.1+_V3.1.zip"}]}).encode()
+            if url == "https://api.cfwidget.com/238222":
+                return 200, {}, json.dumps({"files": [{"id": 4712063, "name": "jei-1.20.1.jar"}]}).encode()
+            if url == "https://mediafilez.forgecdn.net/files/7129/617/MalfuCombatDatapack-1.21.1%2B_V3.1.zip":
+                return 200, {}, zip_with("data/x.json", "pack.mcmeta")
+            if url == "https://mediafilez.forgecdn.net/files/4712/63/jei-1.20.1.jar":
+                return 200, {}, b"JEI"
+            return 404, {}, b""
+        mods.SUBMIT = submit
+        pack = curseforge.install_any(self.g, cf_zip([{"projectID": 1367308, "fileID": 7129617},
+                                                      {"projectID": 238222, "fileID": 4712063}]))
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual((d / "mods" / "jei-1.20.1.jar").read_bytes(), b"JEI")
+        self.assertTrue((d / mods.NEW_WORLD_FOLDER / "MalfuCombatDatapack-1.21.1+_V3.1.zip").is_file())
+        self.assertNotIn("missing", pack)
+        self.assertEqual(sum(u.startswith("https://www.curseforge.com/") for u in calls), 1,
+                         "after one bot check the website is skipped for the rest of the import")
 
     def test_failure_leaves_nothing_and_bad_files_refused(self):
         mods.SUBMIT = FakeCF({})
