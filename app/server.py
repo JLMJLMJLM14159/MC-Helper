@@ -42,7 +42,8 @@ RAW_API: Dict[Tuple[str, str], Callable] = {}
 # Access-key lock: fns returning None (allowed) or the reason this copy is locked.
 ACCESS_GATE: list = []
 # Page actions that work while locked: signing in, the log, and entering a key.
-OPEN_PATHS = {"/api/login", "/api/login/complete", "/api/log", "/api/log/clear", "/api/access/key"}
+OPEN_PATHS = {"/api/login", "/api/login/complete", "/api/log", "/api/log/clear", "/api/access/key",
+              "/api/accounts", "/api/accounts/use", "/api/accounts/forget"}
 
 
 def api(method: str, path: str):

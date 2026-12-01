@@ -215,6 +215,10 @@ GOOD TO KNOW
   sign-in and access-key lock stay) and restarts. The Firefox extension is
   updated separately.
 - Your sign-in is good for a while; if it says "Sign-in expired", sign in again.
+- "Switch account / sign in again" (top left) lists every account you've signed
+  in with: pick one and MC Helper refreshes its sign-in through Firefox (no
+  password page unless Microsoft asks again - then the email is filled in).
+  "Use a different email..." adds another account; Remove forgets one.
 - Memory: edit config.json (created after first sign-in), e.g. "memory": "6G".
 - Everything lives in this folder. Delete the folder to remove it all.
 - Uses PortableMC 4.4.1 (GPL-3.0, app\portablemc\LICENSE) for sign-in and launching.

@@ -87,6 +87,8 @@ async function withPage(apiState, fn, viewport) {
     if (u.pathname === '/api/project') return json(PROJECT);
     if (u.pathname === '/api/settings') return json({ parallel: 6 });
     if (u.pathname === '/api/categories') return json({ categories: [{ name: 'optimization', header: 'categories' }, { name: 'adventure', header: 'categories' }] });
+    if (u.pathname === '/api/accounts') return json({ accounts: [{ email: 'steve@example.com', username: 'Steve', current: true }, { email: 'alex@example.com', username: 'Alex', current: false }] });
+    if (u.pathname === '/api/accounts/use') return json(req.postDataJSON().email === 'alex@example.com' ? { needs_sign_in: true } : { ok: true, username: 'Steve' });
     if (u.pathname === '/api/mod-sets') return json({ sets: ['Performance', 'Shaders'], active: null });
     if (u.pathname === '/api/mod-sets/apply') return json({ sets: ['Performance', 'Shaders'], active: 'Shaders', changed: 1 });
     if (u.pathname === '/api/bulk') return json({ done: 2, skipped: [] });
@@ -185,6 +187,7 @@ const tests = {
   },
   async 'sign in opens microsoft page in a new tab'() {
     await withPage(state({ account: null }), async (page, posts) => {
+      await page.getByRole('button', { name: 'Use a different email…' }).click();  // (saved accounts are listed first)
       await page.getByPlaceholder('Microsoft account email').fill('me@example.com');
       await page.getByRole('button', { name: 'Sign in' }).click();
       await page.waitForFunction(() => window.__opened.some((u) => String(u).startsWith('https://login.live.com/')), null, { timeout: 3000 });
@@ -926,6 +929,24 @@ const tests = {
         await row.getByText('⬆ Update available').waitFor({ timeout: 4000 });  // then the real check
       });
     } finally { SLOW_INSTALLED = 0; }
+  },
+  async 'switch account: saved accounts, expired one asks Microsoft, or a new email'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('button', { name: 'Switch account / sign in again' }).click();
+      await page.getByRole('button', { name: /Use Steve again/ }).waitFor({ timeout: 3000 });
+      assert.ok(await page.locator('#email').isHidden(), 'no email box until you ask for one');
+      await page.getByRole('button', { name: /Use Alex/ }).click();
+      await page.getByText("Alex's sign-in has expired").waitFor({ timeout: 3000 });
+      assert.strictEqual(await page.locator('#email').inputValue(), 'alex@example.com', 'email filled in');
+      assert.ok(await page.locator('#email').isVisible());
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await page.getByRole('button', { name: 'Switch account / sign in again' }).click();
+      await page.getByRole('button', { name: 'Use a different email…' }).click();
+      assert.strictEqual(await page.locator('#email').inputValue(), '');
+      await page.getByRole('button', { name: /Use Steve again/ }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/accounts/use').at(-1).body, { email: 'steve@example.com' });
+    });
   },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {

@@ -143,6 +143,11 @@
   #elsewhere-area li { margin: 10px 0; }
   .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
+  .account-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .account-list li { display: flex; gap: 6px; align-items: stretch; }
+  .account-list .use { flex: 1; display: grid; text-align: left; padding: 8px 12px; border-radius: 10px; }
+  .account-list .use small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  #signin .action-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; text-align: left; padding: 8px 12px; border-radius: 10px; }
   #modset-select { max-width: 100%; }
   @media (max-width: 600px) { li.mod { flex-wrap: wrap; } li.mod .grow { flex-basis: 55%; } }
   li.mod .tick { flex: none; width: 16px; height: 16px; margin: 0; }
@@ -171,8 +176,17 @@
       <div id="account" class="row"></div>
     </header>
     <section id="signin" class="card" hidden>
-      <h2>Sign in</h2>
-      <div class="row">
+      <div class="row" style="justify-content: space-between;">
+        <h2 style="margin: 0;">Sign in</h2>
+        <button id="signin-close" class="small-btn" hidden>Cancel</button>
+      </div>
+      <ul id="known-accounts" class="account-list"></ul>
+      <p id="account-note" class="muted" hidden style="font-size: 13px; margin: 6px 0;"></p>
+      <button id="new-email-btn" class="action-btn" hidden>
+        <span class="ab-icon" aria-hidden="true">+</span>
+        <span class="ab-text"><span class="ab-title">Use a different email…</span><small>Sign in with another Microsoft account</small></span>
+      </button>
+      <div id="new-email" class="row" style="margin-top: 8px;">
         <input id="email" type="email" placeholder="Microsoft account email" autocomplete="email">
         <button id="signin-btn" class="primary">Sign in</button>
       </div>
@@ -439,10 +453,13 @@ function render() {
   acc.replaceChildren();
   if (state.account) {
     acc.append(el('span', {}, 'Signed in: ', el('b', {}, state.account.username)), ' ',
-      el('button', { class: 'link', onclick: () => { showSignin = true; render(); } }, 'Sign in again'), ' · ',
+      el('button', { class: 'link', onclick: () => { showSignin = true; render(); loadAccounts(); } }, 'Switch account / sign in again'), ' · ',
       el('button', { class: 'link', onclick: () => openSkin() }, 'Change skin'));
   }
+  const wasHidden = $('signin').hidden;
   $('signin').hidden = !(showSignin || !state.account);
+  if (wasHidden && !$('signin').hidden) loadAccounts();
+  $('signin-close').hidden = !state.account;
   $('paste').hidden = !state.signing_in;
   if (state.account && !state.signing_in && showSignin && state.status && state.status.startsWith('Signed in')) showSignin = false;
 
@@ -580,6 +597,46 @@ async function packAction(path, body) {
 }
 
 // ---------- sign in ----------
+// ---------- choosing an account ----------
+let knownAccounts = [];
+let typingNewEmail = false;
+async function loadAccounts() {
+  try { knownAccounts = (await call('GET', '/api/accounts')).accounts; } catch (_) { knownAccounts = []; }
+  drawAccounts();
+}
+function drawAccounts() {
+  const list = $('known-accounts');
+  list.replaceChildren(...knownAccounts.map((a) => el('li', {},
+    el('button', { class: 'use', onclick: () => useAccount(a) },
+      el('b', {}, a.current ? `Use ${a.username} again` : `Use ${a.username}`), el('small', {}, a.email + (a.current ? ' · current' : ''))),
+    el('button', { class: 'small-btn', title: `Forget ${a.email} on this computer`, 'aria-label': `Forget ${a.email}`, onclick: async () => {
+      if (!confirm(`Forget ${a.username} (${a.email}) on this computer? You can sign in with it again any time.`)) return;
+      try { knownAccounts = (await call('POST', '/api/accounts/forget', { email: a.email })).accounts; } catch (e) { showError(e.message); }
+      drawAccounts();
+      poll();
+    } }, 'Remove'))));
+  const any = knownAccounts.length > 0;
+  $('new-email-btn').hidden = !any || typingNewEmail;
+  $('new-email').hidden = any && !typingNewEmail;
+}
+async function useAccount(a) {
+  const note = $('account-note');
+  note.hidden = false;
+  note.textContent = `Checking ${a.username}'s sign-in through Firefox…`;
+  try {
+    const r = await call('POST', '/api/accounts/use', { email: a.email });
+    if (r.ok) { note.hidden = true; showSignin = false; poll(); return; }
+    // Microsoft wants the password again: same email, one more click opens their page.
+    note.textContent = `${a.username}'s sign-in has expired — sign in with Microsoft again:`;
+    typingNewEmail = true;
+    $('email').value = a.email;
+    drawAccounts();
+    $('signin-btn').focus();
+  } catch (e) { note.textContent = e.message; }
+}
+$('new-email-btn').addEventListener('click', () => { typingNewEmail = true; $('email').value = ''; drawAccounts(); $('email').focus(); });
+$('signin-close').addEventListener('click', () => { showSignin = false; typingNewEmail = false; $('account-note').hidden = true; render(); });
+
 $('signin-btn').addEventListener('click', async () => {
   const email = $('email').value.trim();
   const tab = window.open('about:blank', '_blank');  // open now, while the click still counts

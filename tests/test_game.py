@@ -89,7 +89,7 @@ class LoginTests(GameTestBase):
         finally:
             MicrosoftAuthSession.authenticate = orig
         self.assertIsNone(game.STATE["error"])
-        self.assertEqual(game.account(), {"username": "Steve", "uuid": "u"})
+        self.assertEqual(game.account(), {"username": "Steve", "uuid": "u", "email": "me@example.com"})
         self.assertEqual(config.load_config(game.CONFIG_PATH)["email"], "me@example.com")
 
 
@@ -315,6 +315,49 @@ class PackSettingsPlayTests(GameTestBase):
         stats = packs._read(d)["stats"]
         self.assertGreaterEqual(stats["play_seconds"], 1)
         self.assertIsNotNone(stats["last_played"])
+
+
+class AccountsTests(GameTestBase):
+    def _second(self, username="Alex", email="alt@example.com"):
+        sess = MicrosoftAuthSession()
+        sess.access_token, sess.username, sess.uuid = fake_jwt({"xuid": "2"}), username, "u2"
+        sess.client_id, sess.refresh_token, sess.app_id, sess.redirect_uri, sess.xuid = "c" * 36, "r", "a", "r", "2"
+        db = AuthDatabase(game.GAME_DIR / "portablemc_auth.json")
+        db.load()
+        db.put(email, sess)
+        db.save()
+
+    def test_list_switch_and_forget(self):
+        PlayTests._store_session(self, {})
+        self._second()
+        self.assertEqual([(a["username"], a["current"]) for a in game.accounts()], [("Steve", True), ("Alex", False)])
+        orig = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: True
+        try:
+            self.assertEqual(game.use_account("alt@example.com"), {"ok": True, "username": "Alex"})
+        finally:
+            MicrosoftAuthSession.validate = orig
+        self.assertEqual(game.account()["username"], "Alex")
+        self.assertEqual(game.accounts()[0]["email"], "alt@example.com")
+        game.forget_account("alt@example.com")
+        self.assertIsNone(game.account(), "forgetting the current account signs out")
+        self.assertEqual([a["username"] for a in game.accounts()], ["Steve"])
+
+    def test_expired_sign_in_asks_for_microsoft_again(self):
+        PlayTests._store_session(self, {})
+        self._second()
+        orig_v, orig_r = MicrosoftAuthSession.validate, MicrosoftAuthSession.refresh
+        MicrosoftAuthSession.validate = lambda self: False
+
+        def expired(self):
+            raise game.AuthError("expired")
+        MicrosoftAuthSession.refresh = expired
+        try:
+            self.assertEqual(game.use_account("alt@example.com"), {"needs_sign_in": True})
+        finally:
+            MicrosoftAuthSession.validate, MicrosoftAuthSession.refresh = orig_v, orig_r
+        self.assertEqual(game.account()["username"], "Steve", "still on the old account")
+        self.assertEqual(game.use_account("nobody@example.com"), {"needs_sign_in": True})
 
 
 class FastRelaunchTests(GameTestBase):

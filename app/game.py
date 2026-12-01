@@ -150,7 +150,53 @@ def account() -> Optional[dict]:
     if not email:
         return None
     sess = _db().get(email, MicrosoftAuthSession)
-    return {"username": sess.username, "uuid": sess.uuid} if sess else None
+    return {"username": sess.username, "uuid": sess.uuid, "email": email} if sess else None
+
+
+def accounts() -> list:
+    """Every Microsoft account signed in before: [{email, username, current}]."""
+    db = _db()
+    current = (_email() or "").casefold()
+    sessions = db.sessions.get(MicrosoftAuthSession.db_type) or {}
+    return sorted(({"email": e, "username": getattr(s, "username", "") or e, "current": e == current}
+                   for e, s in sessions.items()), key=lambda a: (not a["current"], a["username"].lower()))
+
+
+def use_account(email: str) -> dict:
+    """Switch to an account signed in before, refreshing its sign-in through Firefox.
+    {"ok": True}, or {"needs_sign_in": True} when Microsoft wants the password again."""
+    email = (email or "").strip()
+    db = _db()
+    sess = db.get(email, MicrosoftAuthSession) if email else None
+    if sess is None:
+        return {"needs_sign_in": True}
+    try:
+        if not sess.validate():
+            sess.refresh()
+            db.save()
+    except AuthError:
+        return {"needs_sign_in": True}
+    except HttpError as e:
+        if e.res.status == 0:
+            raise ValueError(_friendly(e, "Couldn't check the sign-in"))
+        return {"needs_sign_in": True}
+    cfg = config.load_config(CONFIG_PATH)
+    cfg["email"] = email
+    config.save_config(cfg, CONFIG_PATH)
+    _validated_at[email] = time.time()
+    _set(status=f"Signed in as {sess.username}", error=None)
+    return {"ok": True, "username": sess.username}
+
+
+def forget_account(email: str) -> None:
+    db = _db()
+    sessions = db.sessions.get(MicrosoftAuthSession.db_type) or {}
+    sessions.pop((email or "").casefold(), None)
+    db.save()
+    cfg = config.load_config(CONFIG_PATH)
+    if (cfg.get("email") or "").casefold() == (email or "").casefold():
+        cfg["email"] = None
+        config.save_config(cfg, CONFIG_PATH)
 
 
 class Login:
@@ -439,6 +485,25 @@ def post_login(query, body):
         return 200, {"auth_url": LOGIN.start(str(body.get("email", "")))}
     except ValueError as e:
         return 400, {"error": str(e)}
+
+
+@api("GET", "/api/accounts")
+def get_accounts(query, body):
+    return 200, {"accounts": accounts()}
+
+
+@api("POST", "/api/accounts/use")
+def post_accounts_use(query, body):
+    try:
+        return 200, use_account(str(body.get("email", "")))
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
+@api("POST", "/api/accounts/forget")
+def post_accounts_forget(query, body):
+    forget_account(str(body.get("email", "")))
+    return 200, {"accounts": accounts()}
 
 
 @api("POST", "/api/login/complete")
