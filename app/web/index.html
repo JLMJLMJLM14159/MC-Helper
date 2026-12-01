@@ -198,7 +198,7 @@
   </div>
   <aside id="side">
     <header>
-      <h1>MC Helper <small id="version"></small></h1>
+      <h1>MC Helper</h1>
       <div id="account" class="row"></div>
     </header>
     <section class="card" id="account-card" hidden>
@@ -474,7 +474,6 @@ function icon(url) {
 // ---------- state ----------
 function render() {
   const pack = state.pack;
-  $('version').textContent = pack ? `${pack.name} · Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader]}` : 'No modpack yet';
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
   $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
   document.querySelector('[role=tab][data-kind=mod]').hidden = isVanilla();
