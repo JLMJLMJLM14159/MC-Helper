@@ -480,10 +480,10 @@ def post_install_modpack(query, body):
 @_guarded
 def post_open_folder(query, body):
     which = str(body.get("which", ""))
-    if which not in FOLDERS_YOU_CAN_OPEN:
+    if which not in FOLDERS_YOU_CAN_OPEN and which != "pack":
         raise ValueError("That folder can't be opened")
     pack_dir, _p = _pack()
-    folder = pack_dir / which
+    folder = pack_dir if which == "pack" else pack_dir / which
     folder.mkdir(parents=True, exist_ok=True)
     OPEN_FOLDER(folder)
     return {"ok": True}
@@ -549,6 +549,8 @@ def post_import_modpack_file(query, stream, length):
         finally:
             path.unlink(missing_ok=True)
         packs_api.select(pack["folder"])
+        if pack.get("missing"):  # made, but CurseForge wouldn't give some files: say which
+            raise mods.ModError(curseforge.missing_message(pack))
     status, obj = _background("Importing a .mrpack file", work, cleanup=lambda: path.unlink(missing_ok=True))
     if status != 200:
         path.unlink(missing_ok=True)

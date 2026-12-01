@@ -74,7 +74,12 @@ class CurseForgeTests(unittest.TestCase):
     def test_stopped_import_keeps_what_it_downloaded(self):
         import store
         store.configure(self.g / "cache")
-        mods.SUBMIT = FakeCF({(1, 10): ("jei.jar", b"JEI")})  # file 2 isn't there: the import stops
+        class Stops(FakeCF):  # Stop is pressed while file 2 downloads
+            def __call__(s, method, url, headers, body, timeout=120, meter=None):
+                if "/mods/2/" in url:
+                    raise mods.relay.RelayError("Stopped")
+                return FakeCF.__call__(s, method, url, headers, body)
+        mods.SUBMIT = Stops({(1, 10): ("jei.jar", b"JEI")})
         data = cf_zip([{"projectID": 1, "fileID": 10}, {"projectID": 2, "fileID": 20}])
         with self.assertRaises(mods.ModError):
             curseforge.install_any(self.g, data)
@@ -83,6 +88,29 @@ class CurseForgeTests(unittest.TestCase):
         d = packs.pack_dir(self.g, pack["folder"])
         self.assertEqual((d / "mods" / "jei.jar").read_bytes(), b"JEI")
         self.assertEqual(len(mods.SUBMIT.calls), 1, "only the missing file was downloaded")
+
+    def test_refused_file_tries_the_other_server_then_carries_on(self):
+        class CF(FakeCF):
+            def __call__(s, method, url, headers, body, timeout=120, meter=None):
+                s.calls.append(url)
+                if url.endswith("/mods/1/files/10/download"):  # the website sends us to edge, which refuses
+                    return 403, {"x-final-url": "https://edge.forgecdn.net/files/10/1/one.jar?api-key=x"}, b"no"
+                if url == "https://mediafilez.forgecdn.net/files/10/1/one.jar":
+                    return 200, {}, b"ONE"
+                if url.endswith("/mods/2/files/20/download"):  # bot check, nowhere else to try
+                    return 403, {"x-final-url": url}, b"<html><title>Just a moment...</title>"
+                return FakeCF.__call__(s, method, url, headers, body)
+        mods.SUBMIT = CF({(3, 30): ("three.jar", b"THREE")})
+        pack = curseforge.install_any(self.g, cf_zip([{"projectID": 1, "fileID": 10}, {"projectID": 2, "fileID": 20},
+                                                      {"projectID": 3, "fileID": 30}]))
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertEqual((d / "mods" / "one.jar").read_bytes(), b"ONE", "got it from the other file server")
+        self.assertTrue((d / "mods" / "three.jar").is_file(), "the rest of the pack is still made")
+        self.assertEqual([(m["project"], m["file"]) for m in pack["missing"]], [(2, 20)])
+        self.assertIn("bot check", pack["missing"][0]["why"])
+        msg = curseforge.missing_message(pack)
+        self.assertIn("https://www.curseforge.com/projects/2 (file 20)", msg)
+        self.assertIn("www.curseforge.com said HTTP 403", msg)
 
     def test_failure_leaves_nothing_and_bad_files_refused(self):
         mods.SUBMIT = FakeCF({})

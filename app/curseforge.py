@@ -90,18 +90,59 @@ def _download(f: dict):
         if data is not None:
             return (names[0] if names else f"{f['projectID']}-{f['fileID']}.jar"), data
     url = DOWNLOAD.format(p=f["projectID"], f=f["fileID"])
-    try:
-        status, headers, data = mods._submit("GET", url, {}, None, timeout=600, meter=mods.relay.CONTENT_METER)
-    except mods.relay.RelayError as e:
-        raise mods.ModError(str(e))
+    status, headers, data = _get(url)
+    final = _final(headers) or url
+    tried = []
     if status != 200:
-        raise mods.ModError(f"CurseForge download failed (HTTP {status}) for project {f['projectID']}, file {f['fileID']}")
-    final = next((v for k, v in (headers or {}).items() if k.lower() == "x-final-url"), "") or ""
-    name = os.path.basename(unquote(urlsplit(final).path)) if final else ""
+        tried.append(_why(final, status, data))
+        # The file server said no: CurseForge keeps the same file on two servers, try the other.
+        parts = urlsplit(final)
+        if parts.hostname in CDN_HOSTS:
+            for host in CDN_HOSTS:
+                if host == parts.hostname:
+                    continue
+                alt = f"https://{host}{parts.path}"
+                status, headers, data = _get(alt)
+                if status == 200:
+                    final = alt
+                    break
+                tried.append(_why(alt, status, data))
+    if status != 200:
+        raise FileFailed(f, "; ".join(tried))
+    name = os.path.basename(unquote(urlsplit(final).path))
     if not (name and name == os.path.basename(name) and "\\" not in name and name not in (".", "..")
             and os.path.splitext(name)[1].lower() in (".jar", ".zip")):
         name = f"{f['projectID']}-{f['fileID']}.jar"
     return name, data
+
+
+CDN_HOSTS = ("mediafilez.forgecdn.net", "edge.forgecdn.net")
+
+
+class FileFailed(mods.ModError):
+    """One file of the modpack couldn't be downloaded."""
+
+    def __init__(self, f: dict, why: str):
+        super().__init__(f"CurseForge file {f['fileID']} of project {f['projectID']}: {why}")
+        self.f, self.why = f, why
+
+
+def _get(url: str):
+    try:
+        return mods._submit("GET", url, {}, None, timeout=600, meter=mods.relay.CONTENT_METER)
+    except mods.relay.RelayError as e:
+        raise mods.ModError(str(e))
+
+
+def _final(headers) -> str:
+    return next((v for k, v in (headers or {}).items() if k.lower() == "x-final-url"), "") or ""
+
+
+def _why(url: str, status: int, data: bytes) -> str:
+    head = (data or b"")[:6000].lower()
+    bot = any(m in head for m in (b"just a moment", b"cf-chl", b"attention required", b"challenge-platform"))
+    host = urlsplit(url).hostname or "CurseForge"
+    return f"{host} said HTTP {status}" + (" (a bot check — CurseForge blocks some VPN addresses)" if bot else "")
 
 
 def install(game_dir: Path, source, progress=None) -> dict:
@@ -117,8 +158,15 @@ def install(game_dir: Path, source, progress=None) -> dict:
         try:
             total = len(info["files"])
             got = []  # (path, file) downloaded so far, kept if this stops part-way
+            missing = []  # files CurseForge wouldn't give us: the rest of the pack is still made
             for i, f in enumerate(info["files"], start=1):
-                fname, data = _download(f)
+                try:
+                    fname, data = _download(f)
+                except FileFailed as e:
+                    missing.append({"project": f["projectID"], "file": f["fileID"], "why": e.why})
+                    if progress:
+                        progress(f"Couldn't download file {f['fileID']} — carrying on", i, total)
+                    continue
                 dest = pack_dir / folder_for(fname, data) / fname
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
@@ -135,7 +183,10 @@ def install(game_dir: Path, source, progress=None) -> dict:
             packs._write(pack_dir, {"name": name, "mc_version": info["mc"], "loader": info["loader"],
                                     "loader_version": info["loader_version"],
                                     "created": datetime.now().isoformat(timespec="seconds"),
-                                    "source": {"curseforge": True, "version": info["version"]}})
+                                    "source": {"curseforge": True, "version": info["version"]},
+                                    **({"curseforge_missing": missing} if missing else {})})
+            if missing and len(missing) == total and total:
+                raise mods.ModError("CurseForge wouldn't give any of this modpack's files: " + missing[0]["why"])
             os.rename(pack_dir, root / folder)
         except BaseException:
             _keep(locals().get("got") or [])
@@ -143,7 +194,22 @@ def install(game_dir: Path, source, progress=None) -> dict:
             raise
     finally:
         z.close()
-    return packs.get_pack(game_dir, folder)
+    pack = packs.get_pack(game_dir, folder)
+    if missing:
+        pack = dict(pack, missing=missing)
+    return pack
+
+
+def missing_message(pack: dict) -> str:
+    """What to tell the user about files that couldn't be downloaded."""
+    miss = pack.get("missing") or []
+    lines = [f"Imported {pack['name']}, but {len(miss)} file{'s' if len(miss) != 1 else ''} couldn't be downloaded "
+             f"from CurseForge ({miss[0]['why']}). Get {'them' if len(miss) != 1 else 'it'} from CurseForge yourself "
+             f"and put {'them' if len(miss) != 1 else 'it'} in the modpack's folder (Pack tab → Open modpack folder; .jar files go in mods): "]
+    lines += [f"https://www.curseforge.com/projects/{m['project']} (file {m['file']})" for m in miss[:10]]
+    if len(miss) > 10:
+        lines.append(f"…and {len(miss) - 10} more (listed in pack.json, curseforge_missing)")
+    return " ".join(lines)
 
 
 def _keep(got) -> None:

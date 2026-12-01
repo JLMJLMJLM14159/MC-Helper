@@ -422,7 +422,7 @@ async function renderPackTab() {
       el('div', { class: 'muted' }, `${pack.mc_version} · ${LOADER_LABELS[pack.loader] || pack.loader}`),
       el('div', { class: 'muted', style: 'font-size: 13px;' }, `Played ${fmtPlay(stats.play_seconds || 0)}` + (stats.last_played ? ` · Last played ${fmtDate(stats.last_played)}` : ' · Not played yet'))),
     el('div', { class: 'row' }, el('button', { onclick: () => iconInput.click() }, 'Change icon'), iconInput, exportBtn,
-));
+      el('button', { onclick: () => contentAction('POST', '/api/open-folder', { which: 'pack' }) }, 'Open modpack folder')));
 
   const st = info.settings || {};
   const field = (id, label, value, placeholder) => el('label', {}, label, el('input', { id, type: 'text', value: value == null ? '' : String(value), placeholder }));
