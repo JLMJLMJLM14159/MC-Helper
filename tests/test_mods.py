@@ -307,6 +307,20 @@ class LiveQueueTests(unittest.TestCase):
         self.assertEqual(self.log.count("A step"), 40, "A carried on where it was, it didn't start over")
         self.assertGreater(before_b, 3)
 
+    def test_new_job_runs_even_when_the_queue_is_paused(self):
+        bg = self.mods_api._background
+        bg("A", self.job("A"))
+        self.wait(lambda: self.log.count("A step") > 2)
+        self.call("/api/queue/stop")
+        self.wait(lambda: not self.tasks.TASK["active"])
+        status, body = bg("Import", self.job("Import", 3))
+        self.assertEqual(body, {"started": True}, "something you just asked for doesn't silently wait")
+        self.wait(lambda: "Import done" in self.log)
+        self.wait(lambda: not self.tasks.TASK["active"])
+        q = self.call("/api/queue")
+        self.assertEqual(([i["label"] for i in q["items"]], q["paused"]), (["A"], "stopped"), "A stays paused")
+        self.assertNotIn("A done", self.log)
+
     def test_removing_the_running_job_moves_on(self):
         bg = self.mods_api._background
         bg("A", self.job("A"))

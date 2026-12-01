@@ -431,6 +431,7 @@ let modsLoadedFor = null;   // pack folder whose mods are on screen
 let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
 let wasLocked = false;      // reload once a key unlocks the page
+let lastActiveSeq = null;   // hide the last "done / waiting" note once a new download starts
 let packList = [];
 let selectedFolder = null;
 let newLoader = null;
@@ -1050,7 +1051,7 @@ $('log-clear').addEventListener('click', async () => {
 function renderTask() {
   const t = state.task || {};
   $('task').hidden = !t.active;
-  if (t.active) $('task-done').hidden = true;
+  if (t.active && t.seq !== lastActiveSeq) { lastActiveSeq = t.seq; $('task-done').hidden = true; }
   if (t.active) {
     const tb = t.bytes;
     const transfer = fmtTransfer(tb);

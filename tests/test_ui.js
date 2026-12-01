@@ -623,7 +623,7 @@ const tests = {
       await page.getByRole('button', { name: /Choose modpack/ }).click();
       await page.getByRole('button', { name: 'Import .mrpack / CurseForge zip' }).waitFor({ timeout: 3000 });
       await page.locator('input[type=file][accept=".mrpack,.zip"]').setInputFiles({ name: 'big.mrpack', mimeType: 'application/zip', buffer: Buffer.from('PK raw bytes') });
-      await page.waitForTimeout(300);
+      await page.getByText('Importing big.mrpack… (progress below').waitFor({ timeout: 3000 });
       assert.strictEqual(got.length, 1);
       assert.strictEqual(got[0].type, 'application/octet-stream');
       assert.strictEqual(got[0].body.toString(), 'PK raw bytes');

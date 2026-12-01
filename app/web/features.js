@@ -931,13 +931,22 @@ setInterval(poll, 1000);
 // Sends the .mrpack file as-is (no size limit); the helper saves it to disk, then installs it.
 async function importMrpack(file) {
   pageError = null;
+  const note = $('task-done');
+  note.hidden = false;
+  note.textContent = `Sending ${file.name} to MC Helper…`;
   try {
     const res = await fetch('/api/import-modpack-file', {
       method: 'POST', headers: { 'X-MC-Helper': '1', 'Content-Type': 'application/octet-stream' }, body: file });
     let data = {};
     try { data = await res.json(); } catch (_) {}
     if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
-  } catch (e) { showError(e.message); }
+    note.textContent = data.queued
+      ? `${file.name} is waiting in the download queue (#${data.position}) — it starts when the one before it is done.`
+      : `Importing ${file.name}… (progress below; it becomes the selected modpack when it's done)`;
+  } catch (e) {
+    note.textContent = `Couldn't import ${file.name}: ${e.message}`;
+    showError(`Couldn't import ${file.name}: ${e.message}`);
+  }
   poll();
 }
 

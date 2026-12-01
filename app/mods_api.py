@@ -89,10 +89,15 @@ def _background(label: str, work, project_id=None, cleanup=None):
         if PAUSE["reason"] == "world" and _running[0] is None:
             PAUSE["reason"] = None  # this is the answer to "which world?": it goes first
             QUEUE.insert(0, item)
+        elif PAUSE["reason"] == "stopped" and _running[0] is None:
+            # The queue is paused, but this is something you just asked for: it runs now,
+            # on its own; what was paused stays paused until Resume.
+            item["solo"] = True
+            QUEUE.insert(0, item)
         else:
             QUEUE.append(item)
         position = QUEUE.index(item)
-        starts_now = _running[0] is None and not PAUSE["reason"] and position == 0
+        starts_now = _running[0] is None and position == 0 and (not PAUSE["reason"] or item.get("solo"))
         item["queued"] = not starts_now
     _pump()
     if starts_now:
@@ -103,7 +108,7 @@ def _background(label: str, work, project_id=None, cleanup=None):
 def _pump() -> None:
     """Start the job at the front of the queue, if nothing is running and it isn't paused."""
     with _qlock:
-        if _running[0] is not None or PAUSE["reason"] or not QUEUE:
+        if _running[0] is not None or not QUEUE or (PAUSE["reason"] and not QUEUE[0].get("solo")):
             return
         item = QUEUE[0]
         if not tasks.start(item["label"], 1):
