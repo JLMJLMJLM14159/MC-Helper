@@ -50,7 +50,7 @@ def crash_report_text() -> str:
         return ""
 
 
-def _check_crash(work_dir: Path, started: float, exit_code) -> None:
+def _check_crash(work_dir: Path, started: float, exit_code, log_from: int = 0) -> None:
     import crash
     report = crash.find_report(work_dir, started)
     if report is None and exit_code in (0, None):
@@ -62,7 +62,7 @@ def _check_crash(work_dir: Path, started: float, exit_code) -> None:
         info = crash.parse(report.read_text(encoding="utf-8", errors="replace"))
     else:
         _crash_path[0] = None
-        tail = [l["text"] for l in logbuf.since(0) if l["source"] == "game"][-200:]
+        tail = [l["text"] for l in logbuf.since(log_from) if l["source"] == "game"][-200:]  # this run only
         info = crash.parse("\n".join(tail))
     found = crash.match_files(info["mod_ids"], work_dir / "mods")
     suspects = [{"id": m, "file": found.get(m)} for m in info["mod_ids"]]
@@ -346,7 +346,7 @@ def _play() -> None:
         # PortableMC puts the Java program first; options go right after it.
         env.jvm_args[1:1] = [f"-Xmx{memory}"] + extra
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
-        logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
+        launch_seq = logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
         if relay.RELAY.cancelled():
             _stopped()
             return
@@ -366,7 +366,7 @@ def _play() -> None:
         if _stop_game[0]:
             _set(status=f"Minecraft was closed with Stop ({pack['name']})")
             return
-        _check_crash(work_dir, started - 1, runner.exit_code)
+        _check_crash(work_dir, started - 1, runner.exit_code, launch_seq)
         if not STATE.get("crash"):
             _set(status=f"Minecraft closed ({pack['name']})")
     except DownloadError as e:

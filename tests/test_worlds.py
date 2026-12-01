@@ -48,6 +48,27 @@ class WorldsTests(unittest.TestCase):
         self.assertGreater(ws[0]["size"], 1000)
         self.assertIsNotNone(ws[0]["last_played"])
 
+    def test_two_backups_in_one_second_both_kept(self):
+        from unittest import mock
+        fixed = worlds.datetime(2026, 12, 1, 10, 0, 0)
+        with mock.patch.object(worlds, "datetime") as dt:
+            dt.now.return_value = fixed
+            dt.fromtimestamp = worlds.datetime.fromtimestamp
+            a = worlds.backup(self.g, self.folder, "New World")
+            b = worlds.backup(self.g, self.folder, "New World")
+        self.assertNotEqual(a["file"], b["file"])
+        self.assertEqual(len(worlds.list_backups(self.g, self.folder)), 2)
+        self.assertEqual({x["world"] for x in worlds.list_backups(self.g, self.folder)}, {"New World"})
+
+    def test_restore_refuses_zip_without_a_world(self):
+        d = self.g / "backups" / self.folder
+        d.mkdir(parents=True)
+        with zipfile.ZipFile(d / "junk-20261201-100000.zip", "w") as z:
+            z.writestr("stuff/readme.txt", "hi")
+        with self.assertRaisesRegex(ValueError, "level.dat"):
+            worlds.restore(self.g, self.folder, "junk-20261201-100000.zip")
+        self.assertFalse(any(p.name.startswith("stuff") for p in self.saves.iterdir()))
+
     def test_backup_restore_never_overwrites(self):
         b = worlds.backup(self.g, self.folder, "New World")
         backups = worlds.list_backups(self.g, self.folder)

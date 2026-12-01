@@ -624,7 +624,11 @@ async function loadShaderBanner() {
     } else {
       banner.textContent = 'No shader mod is available for this modpack\'s version and loader, so shaders won\'t load in it.';
     }
-  } catch (_) { banner.hidden = true; }
+  } catch (e) {
+    if (kind !== 'shader') return;
+    banner.hidden = false;
+    banner.textContent = `Couldn't check for a shader mod (${e.message}). Shaders need Iris or Oculus — try again in a moment.`;
+  }
 }
 
 async function loadMods() {
@@ -654,7 +658,8 @@ function installedRow(m, k) {
     : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
   const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));
   if (m.project_id) title.addEventListener('click', () => openDetails(m.project_id, k));
-  const sub = el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'));
+  const sub = el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'),
+    m.world ? ` · only in world "${m.world}"` : '');
   const toggleBtn = k === 'mod' && !m.pending ? el('button', { onclick: () => toggleMod(m.file) }, m.disabled ? 'Turn on' : 'Turn off') : null;
   if (m.locked) {
     // Comes with the modpack: only turning off is allowed until the pack is unlinked.
@@ -694,7 +699,7 @@ function renderInstalled(items, k) {
 async function removeItem(m) {
   pageError = null;
   try {
-    await call('POST', '/api/remove', { kind, file: m.file });
+    await call('POST', '/api/remove', m.world ? { kind, file: m.file, world: m.world } : { kind, file: m.file });
   } catch (e) { showError(e.message); }
   await loadMods();
   await search(page);  // results showing this item flip back to "Install"

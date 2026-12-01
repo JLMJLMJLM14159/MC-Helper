@@ -371,6 +371,45 @@ class ContentKindTests(unittest.TestCase):
         self.inst("veins2", "datapack")
         self.assertEqual(sorted(p.name for p in (self.pack / "mods").iterdir()), ["paxi.jar"], "Paxi installed once")
 
+    def test_failed_datapack_download_removes_paxi(self):
+        del self.mr.files[self.mr.versions["veins"][0]["files"][0]["url"]]
+        with self.assertRaises(mods.ModError):
+            self.inst("veins", "datapack")
+        self.assertEqual(list((self.pack / "mods").iterdir()), [], "Paxi isn't left behind")
+
+    def test_world_datapacks_are_listed_and_removable(self):
+        d = self.pack / "saves" / "My World" / "datapacks"
+        d.mkdir(parents=True)
+        (d / "veins.zip").write_bytes(b"V")
+        items = mods.list_installed(self.pack, kind="datapack", **P)
+        self.assertEqual([(m["title"], m.get("world")) for m in items], [("Veins DP", "My World")])
+        self.assertIsNone(items[0]["update"])
+        local = mods.list_local(self.pack, kind="datapack", loader="fabric")
+        self.assertEqual([(m["file"], m.get("world")) for m in local], [("veins.zip", "My World")])
+        with self.assertRaises(ValueError):
+            mods.remove_content(self.pack, "veins.zip", kind="datapack", loader="fabric", world="..")
+        mods.remove_content(self.pack, "veins.zip", kind="datapack", loader="fabric", world="My World")
+        self.assertFalse((d / "veins.zip").exists())
+
+    def test_shader_check_reports_network_trouble(self):
+        real = self.mr._answer
+        self.mr._answer = lambda *a: (503, {}, b"")
+        try:
+            with self.assertRaises(mods.ModError):
+                mods.shader_support(self.pack, **P)
+        finally:
+            self.mr._answer = real
+        self.assertEqual(mods.shader_support(self.pack, **P), {"installed": False, "mod": "iris"})
+
+    def test_same_mod_twice_shows_both_files(self):
+        m = self.pack / "mods"
+        m.mkdir()
+        (m / "iris.jar").write_bytes(b"I")
+        (m / "iris-copy.jar.disabled").write_bytes(b"I")
+        items = mods.list_mods(m, **P)
+        self.assertEqual(sorted((x["file"], x["disabled"]) for x in items),
+                         [("iris-copy.jar.disabled", True), ("iris.jar", False)])
+
     def test_datapack_no_paxi_needs_world(self):
         del self.mr.versions["paxi"]
         with self.assertRaises(mods.NeedsWorld) as cm:

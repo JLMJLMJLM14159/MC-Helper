@@ -14,6 +14,11 @@ function markdown(text) {
   return div;
 }
 
+// Only open http(s) links from Modrinth data (never javascript:, data:, file: …).
+function safeUrl(url) {
+  try { return ['http:', 'https:'].includes(new URL(String(url)).protocol); } catch (_) { return false; }
+}
+
 function closeOverlays() {
   const c = $('content');
   c.classList.remove('overlay');
@@ -77,7 +82,7 @@ function renderDetails() {
   });
   const elsewhereBtn = elsewhereFor(dv.kind, p.id);
   const links = [['Source', p.source_url], ['Issues', p.issues_url], ['Wiki', p.wiki_url], ['Discord', p.discord_url]]
-    .filter(([, url]) => url).map(([label, url]) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label));
+    .filter(([, url]) => safeUrl(url)).map(([label, url]) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label));
   const header = el('div', { class: 'row', style: 'align-items: flex-start; gap: 14px; margin: 10px 0;' },
     p.icon_url ? el('img', { src: p.icon_url, alt: '', style: 'width: 64px; height: 64px; border-radius: 10px;' }) : el('div', { class: 'ph', style: 'width: 64px; height: 64px; border-radius: 10px; background: var(--line);' }),
     el('div', { class: 'grow' },
@@ -112,7 +117,7 @@ function dvDescription(body) {
 }
 
 function dvGallery(body) {
-  const g = dv.project.gallery || [];
+  const g = (dv.project.gallery || []).filter((img) => safeUrl(img.url));
   if (!g.length) { body.append(el('p', { class: 'muted' }, 'No pictures.')); return; }
   body.append(el('div', { class: 'gallery' }, ...g.map((img) => el('figure', { style: 'margin: 0;' },
     el('a', { href: img.url, target: '_blank', rel: 'noopener noreferrer' }, el('img', { src: img.url, alt: img.title || '', loading: 'lazy' })),

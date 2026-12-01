@@ -157,7 +157,8 @@ def post_remove(query, body):
     file = str(body.get("file", ""))
     if modpack_link.is_locked(pack_dir, kind, p["loader"], file):
         raise ValueError("This comes with the modpack — Unlink the modpack to remove it (you can still turn it off)")
-    mods.remove_content(pack_dir, file, kind=kind, loader=p["loader"])
+    world = body.get("world")
+    mods.remove_content(pack_dir, file, kind=kind, loader=p["loader"], world=str(world) if world else None)
     return {"ok": True}
 
 

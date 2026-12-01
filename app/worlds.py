@@ -59,7 +59,11 @@ def backup(game_dir: Path, folder: str, world: str, progress=None) -> dict:
     src = _world(game_dir, folder, world)
     dest_dir = _backup_dir(game_dir, folder)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{world}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    name, k = f"{world}-{stamp}.zip", 2
+    while (dest_dir / name).exists():  # two backups in the same second
+        name = f"{world}-{stamp}{k}.zip"
+        k += 1
     files = [p for p in src.rglob("*") if p.is_file() and p.name not in SKIP]
     part = dest_dir / (name + ".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
@@ -94,6 +98,8 @@ def restore(game_dir: Path, folder: str, backup_file: str) -> dict:
         if len(tops) != 1:
             raise ValueError("That backup doesn't contain exactly one world")
         top = tops.pop()
+        if f"{top}/level.dat" not in names:
+            raise ValueError("That backup doesn't contain a Minecraft world (no level.dat)")
         for n in names:
             parts = PurePosixPath(n).parts
             if PurePosixPath(n).is_absolute() or ".." in parts or ":" in n or "\\" in n or parts[0] != top:

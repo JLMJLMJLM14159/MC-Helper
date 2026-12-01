@@ -214,6 +214,11 @@ class ExportImportTests(unittest.TestCase):
         (d / "saves" / "W").mkdir(parents=True)
         (d / "options.txt").write_text("fov:90")
 
+    def test_export_leaves_out_notes(self):
+        packs.update_pack_info(self.g, self.folder, notes="my secret notes")
+        index = json.loads(zipfile.ZipFile(io.BytesIO(mrpack.export_pack(self.g, self.folder))).read("modrinth.index.json"))
+        self.assertNotIn("my secret", json.dumps(index))
+
     def test_export_index_and_overrides(self):
         data = mrpack.export_pack(self.g, self.folder)
         z = zipfile.ZipFile(io.BytesIO(data))

@@ -269,7 +269,7 @@ def export_pack(game_dir: Path, folder: str) -> bytes:
     if pack["loader"] in LOADER_KEYS:
         deps[LOADER_KEYS[pack["loader"]]] = pack["loader_version"]
     index = {"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0", "name": pack["name"],
-             "summary": (pack.get("notes") or "")[:200], "files": files, "dependencies": deps}
+             "files": files, "dependencies": deps}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("modrinth.index.json", json.dumps(index, indent=2))

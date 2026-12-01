@@ -71,3 +71,17 @@ class ParseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CrashFallbackTests(unittest.TestCase):
+    def test_no_report_uses_only_this_runs_game_lines(self):
+        import game
+        import logbuf
+        logbuf.add("game", "Caused by: java.lang.RuntimeException: OLD RUN ERROR")
+        start = logbuf.add("helper", "Launching Minecraft")
+        logbuf.add("game", "Caused by: java.lang.IllegalStateException: new run error")
+        work = Path(tempfile.mkdtemp())
+        game._check_crash(work, time.time(), 1, start)
+        text = str(game.STATE["crash"])
+        self.assertNotIn("OLD RUN", text)
+        game.reset_state()

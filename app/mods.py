@@ -22,6 +22,10 @@ class ModError(Exception):
     pass
 
 
+class NotFound(ModError):
+    """Modrinth answered 404."""
+
+
 def _submit(method, url, headers, body, timeout=120, meter=None):
     return (SUBMIT or relay.RELAY.submit)(method, url, headers, body, timeout=timeout, meter=meter)
 
@@ -54,6 +58,8 @@ def _api(method: str, path: str, params: Optional[dict] = None, body=None):
         status, _, res = _submit(method, url, headers, data)
     except relay.RelayError as e:
         raise ModError(str(e))
+    if status == 404:
+        raise NotFound("Modrinth answered HTTP 404")
     if not 200 <= status < 300:
         raise ModError(f"Modrinth answered HTTP {status}")
     return json.loads(res)
@@ -119,8 +125,9 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
     jars = _jars(mods_dir, include_disabled=True)
     if not jars:
         return []
-    by_hash = {_sha1_file(p): p.name for p in jars}
-    hashes = list(by_hash)
+    # One entry per file: the same mod under two names shows twice (not merged into one).
+    found = [(_sha1_file(p), p.name) for p in jars]
+    hashes = sorted({h for h, _ in found})
     current = _lookup(hashes)
     latest = _api("POST", "/version_files/update", body={
         "hashes": hashes, "algorithm": "sha1",
@@ -129,7 +136,7 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
     projects = {p["id"]: p for p in _api("GET", "/projects", {"ids": json.dumps(pids)})} if pids else {}
 
     out = []
-    for h, name in by_hash.items():
+    for h, name in found:
         v = current.get(h)
         entry = {"file": name, "sha1": h, "project_id": None, "title": name, "disabled": name.endswith(DISABLED),
                  "version_number": None, "version_id": None, "icon_url": None, "update": None}
@@ -283,9 +290,10 @@ def _versions(project_id: str, loaders: List[str], mc_version: str) -> List[dict
 
 
 def _project_id(slug: str) -> Optional[str]:
+    """The project's id, None if Modrinth has no such project. Network trouble raises ModError."""
     try:
         return _api("GET", f"/project/{slug}")["id"]
-    except ModError:
+    except NotFound:
         return None
 
 
@@ -335,26 +343,31 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
     _check_kind(kind)
     if kind == "mod":
         return list_mods(pack_dir / "mods", mc_version=mc_version, loader=loader)
-    files = _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])
+    files = [(p, None) for p in _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])]
+    if kind == "datapack":
+        files += _world_datapacks(pack_dir)
     if not files:
         return []
-    by_hash = {_sha1_file(p): p.name for p in files}
-    current = _lookup(list(by_hash))
+    found = [(_sha1_file(p), p.name, world) for p, world in files]
+    by_hash = {h: name for h, name, world in found if world is None}
+    current = _lookup(sorted({h for h, _n, _w in found}))
     latest = _api("POST", "/version_files/update", body={
-        "hashes": list(by_hash), "algorithm": "sha1",
+        "hashes": sorted(by_hash), "algorithm": "sha1",
         "loaders": _kind_loaders(kind, loader), "game_versions": [mc_version]})
     pids = sorted({v["project_id"] for v in current.values()})
     projects = {p["id"]: p for p in _api("GET", "/projects", {"ids": json.dumps(pids)})} if pids else {}
     out = []
-    for h, name in by_hash.items():
+    for h, name, world in found:
         v = current.get(h)
         entry = {"file": name, "sha1": h, "project_id": None, "title": name,
                  "version_number": None, "icon_url": None, "update": None}
+        if world is not None:
+            entry["world"] = world  # in one world only (Update all doesn't touch these)
         if v:
             proj = projects.get(v["project_id"], {})
             entry.update(project_id=v["project_id"], title=proj.get("title", name),
                          version_number=v.get("version_number"), icon_url=proj.get("icon_url"))
-            new = latest.get(h)
+            new = latest.get(h) if world is None else None
             if new and new["id"] != v["id"]:
                 f = _primary_file(new)
                 entry["update"] = {"version_id": new["id"], "version_number": new.get("version_number"),
@@ -365,14 +378,35 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
     return out
 
 
+def _world_datapacks(pack_dir: Path) -> List[tuple]:
+    """(file, world) for data packs that live inside one world's datapacks folder."""
+    saves = pack_dir / "saves"
+    if not saves.is_dir():
+        return []
+    return [(p, w.name) for w in sorted(saves.iterdir()) if w.is_dir()
+            for p in _files(w / "datapacks", KIND_EXTS["datapack"])]
+
+
+def _world_dir(pack_dir: Path, world: str) -> Path:
+    if not world or world != os.path.basename(world) or world in (".", "..") \
+            or not (pack_dir / "saves" / world).is_dir():
+        raise ValueError(f"Not a world in this modpack: {world!r}")
+    return pack_dir / "saves" / world
+
+
 def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> List[dict]:
     """File names only, straight from disk (no Modrinth), shown while Modrinth is checked."""
     _check_kind(kind)
     folder = pack_dir / ("mods" if kind == "mod" else _kind_folder(kind, loader))
     files = _jars(folder, include_disabled=True) if kind == "mod" else _files(folder, KIND_EXTS[kind])
-    return [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
-             "icon_url": None, "update": None, "pending": True, "disabled": p.name.endswith(DISABLED)}
-            for p in sorted(files, key=lambda p: p.name.lower())]
+    out = [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
+            "icon_url": None, "update": None, "pending": True, "disabled": p.name.endswith(DISABLED)}
+           for p in sorted(files, key=lambda p: p.name.lower())]
+    if kind == "datapack":
+        out += [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
+                 "icon_url": None, "update": None, "pending": True, "disabled": False, "world": w}
+                for p, w in _world_datapacks(pack_dir)]
+    return out
 
 
 def installed_project_ids(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Set[str]:
@@ -452,7 +486,12 @@ def install_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: s
             raise NeedsWorld(_worlds(pack_dir))
         if paxi not in installed:
             added += install(mods_dir, paxi, mc_version=mc_version, loader=loader)
-        added.append(_download_any(file, pack_dir / KIND_FOLDERS[kind], KIND_EXTS[kind]))
+        try:
+            added.append(_download_any(file, pack_dir / KIND_FOLDERS[kind], KIND_EXTS[kind]))
+        except BaseException:
+            for name in added:  # don't leave Paxi behind for a data pack that never arrived
+                (mods_dir / name).unlink(missing_ok=True)
+            raise
         if progress:
             progress(f"Installed {added[-1]}", len(added), len(added))
         return {"added": added, "where": "paxi"}
@@ -513,11 +552,14 @@ def plan_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: str,
     return [_primary_file(versions[0])]
 
 
-def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str] = None) -> None:
+def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str] = None,
+                   world: Optional[str] = None) -> None:
     _check_kind(kind)
     if kind == "mod":
         return remove(pack_dir / "mods", file)
-    folder = pack_dir / _kind_folder(kind, loader)
+    if world is not None and kind != "datapack":
+        raise ValueError("Only data packs live inside worlds")
+    folder = _world_dir(pack_dir, world) / "datapacks" if world is not None else pack_dir / _kind_folder(kind, loader)
     if not file or file != os.path.basename(file) or "/" in file or "\\" in file \
             or os.path.splitext(file)[1].lower() not in KIND_EXTS[kind] or not (folder / file).is_file():
         raise ValueError(f"Not a {KIND_NAMES[kind]} file: {file!r}")
