@@ -24,7 +24,8 @@ def _output(e: dict) -> str:
     return f"files/{name}"
 
 
-def save_plan(plan_dir: Path, title: str, entries: List[dict]) -> dict:
+def save_plan(plan_dir: Path, title: str, entries: List[dict], about: str = "") -> dict:
+    """about: one or two sentences saying what the list covers (and what it doesn't)."""
     plan_dir.mkdir(parents=True, exist_ok=True)
     seen, unique = set(), []
     for e in entries:
@@ -38,7 +39,7 @@ def save_plan(plan_dir: Path, title: str, entries: List[dict]) -> dict:
         url = quote(e["url"], safe=":/?&=%#+@,;~!$'()*")
         lines += [f'url = "{_q(url)}"', f'output = "{_q(_output(e))}"']
     (plan_dir / "mc-download.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    plan = {"title": title, "created": datetime.now().isoformat(timespec="seconds"), "entries": unique}
+    plan = {"title": title, "about": about, "created": datetime.now().isoformat(timespec="seconds"), "entries": unique}
     (plan_dir / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return summary(plan_dir)
 
@@ -61,7 +62,7 @@ def summary(plan_dir: Path) -> dict:
     if not plan:
         return {"exists": False}
     entries = plan["entries"]
-    return {"exists": True, "title": plan["title"], "created": plan["created"], "count": len(entries),
+    return {"exists": True, "title": plan["title"], "about": plan.get("about") or "", "created": plan["created"], "count": len(entries),
             "size": sum(int(e.get("size") or 0) for e in entries), "command": COMMAND_WINDOWS,
             "command_other": COMMAND_OTHER, "list_path": str(plan_dir / "mc-download.txt")}
 

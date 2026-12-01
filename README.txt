@@ -146,7 +146,8 @@ SLOW DOWNLOADS
 - Parallel downloads (left column, under Settings): how many files download at
   once through Firefox (default 16, up to 32). More can be faster when your VPN
   slows each connection down.
-- Download elsewhere: next to Play (the game itself), and "Elsewhere..." next
+- Download elsewhere: "Game files elsewhere..." under Play (Minecraft, the
+  loader, libraries and Java for the selected modpack - not mods), and "Elsewhere..." next
   to every Install button (a mod with the mods it needs, a resource pack,
   shader, data pack or modpack). It works even while something else is
   downloading. MC Helper makes a list of every file it still needs

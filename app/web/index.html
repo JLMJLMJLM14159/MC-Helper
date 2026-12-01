@@ -89,6 +89,17 @@
   .badge.ok { color: var(--ok); } .badge.up { color: var(--up); font-weight: 600; }
   .play { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
   .play button { font-size: 18px; padding: 12px 44px; }
+  .side-actions { display: grid; grid-template-columns: 1fr; gap: 8px; width: 100%; }
+  #side .play .action-btn, .play .action-btn { display: flex; align-items: center; gap: 10px; width: 100%; font-size: 14px;
+    padding: 8px 12px; text-align: left; border-radius: 10px; }
+  .action-btn .ab-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 16px; }
+  .action-btn .ab-text { display: grid; min-width: 0; }
+  .action-btn .ab-title { font-weight: 600; }
+  .action-btn small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .action-btn.attention .ab-icon { background: color-mix(in srgb, #d08a00 22%, transparent); color: #b06f00; }
+  .elsewhere-about { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0 12px; }
+  .elsewhere-about .what { font-size: 13px; color: var(--muted); margin-top: 4px; }
   .bar { width: 100%; max-width: 420px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
   .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
   .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
@@ -193,8 +204,16 @@
     </section>
     <section class="card play">
       <button id="play" class="primary">▶ Play</button>
-      <button id="queue-btn" class="link" hidden>Queue</button>
-      <button id="play-elsewhere" class="link" title="Get a list of the game's files to download on another network">Download elsewhere…</button>
+      <div class="side-actions">
+        <button id="play-elsewhere" class="action-btn" title="Make a list of the game files this modpack still needs, to download on another computer or network and bring back">
+          <span class="ab-icon" aria-hidden="true">⇣</span>
+          <span class="ab-text"><span class="ab-title">Game files elsewhere…</span><small id="play-elsewhere-sub">Minecraft and the loader</small></span>
+        </button>
+        <button id="queue-btn" class="action-btn" hidden title="Downloads waiting their turn: reorder or remove them">
+          <span class="ab-icon" aria-hidden="true">☰</span>
+          <span class="ab-text"><span class="ab-title">Queue</span><small id="queue-sub"></small></span>
+        </button>
+      </div>
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
       <div id="pct" class="muted" hidden style="white-space: pre-line;"></div>
@@ -417,7 +436,12 @@ function render() {
   if (typeof renderCrash === 'function') renderCrash();
   const q = state.queue || {};
   $('queue-btn').hidden = !(q.count || q.failed || q.paused);
-  $('queue-btn').textContent = `Queue (${q.count || 0} waiting${q.paused ? ', paused' : ''}${q.failed ? `, ${q.failed} failed` : ''})`;
+  $('queue-sub').textContent = [`${q.count || 0} waiting`, q.paused ? 'paused' : '', q.failed ? `${q.failed} failed` : ''].filter(Boolean).join(' · ');
+  $('queue-btn').classList.toggle('attention', !!(q.paused || q.failed));
+  $('queue-btn').setAttribute('aria-label', `Queue: ${$('queue-sub').textContent}`);
+  $('play-elsewhere-sub').textContent = pack
+    ? `Minecraft ${pack.mc_version}${pack.loader === 'vanilla' ? '' : ` + ${LOADER_NAMES[pack.loader] || pack.loader}`} for ${pack.name}` : 'Minecraft and the loader';
+  $('play-elsewhere').disabled = !pack;
   if (!$('queue-area').hidden && typeof renderQueue === 'function') renderQueue();
   const working = !!state.busy || !!(state.task && state.task.active);
   $('play').classList.toggle('stop', working);

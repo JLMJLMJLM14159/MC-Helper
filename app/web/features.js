@@ -534,6 +534,14 @@ async function openElsewhere(path, body) {
   loadElsewhere();
 }
 
+// What the current list is for, in plain words (shown at the top of the screen).
+function aboutBox(st, counts) {
+  return el('div', { class: 'elsewhere-about' },
+    el('div', {}, 'This list downloads: ', el('b', {}, st.title), counts),
+    st.about ? el('div', { class: 'what' }, st.about) : null,
+    el('div', { class: 'what' }, 'Things waiting in the Queue aren\'t in it — each has its own "Elsewhere…" button next to Install.'));
+}
+
 // "Download elsewhere…" for one search result / details page.
 function elsewhereFor(k, projectId, label = 'Download elsewhere…') {
   const b = el('button', { class: 'elsewhere-btn', title: 'Get a list of the files to download on another network' }, label);
@@ -564,7 +572,7 @@ async function loadElsewhere() {
   if (making.error) { area.replaceChildren(...head, el('p', { class: 'banner err' }, making.error)); return; }
   if (!st.exists) { area.replaceChildren(...head, el('p', { class: 'muted' }, 'No download list yet.')); return; }
   if (!st.count) {
-    area.replaceChildren(...head, el('p', {}, `${st.title}: everything is already downloaded — nothing to fetch.`));
+    area.replaceChildren(...head, aboutBox(st, ''), el('p', {}, 'Everything in this list is already downloaded — nothing to fetch.'));
     return;
   }
   const copyBtn = el('button', {}, 'Copy');
@@ -585,7 +593,7 @@ async function loadElsewhere() {
     importBtn.disabled = false;
   });
   area.replaceChildren(...head,
-    el('p', {}, el('b', {}, st.title), ` · ${st.count.toLocaleString()} files · ${fmtBytes(st.size || 0)}`),
+    aboutBox(st, ` · ${st.count.toLocaleString()} files · ${fmtBytes(st.size || 0)} still to download`),
     el('ol', {},
       el('li', {}, 'Save the list and take it to a computer/network without the slowdown: ',
         el('button', { onclick: async () => saveText('mc-download.txt', (await call('GET', '/api/elsewhere/list')).text) }, 'Save list'),

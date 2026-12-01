@@ -123,6 +123,7 @@ class ElsewhereApiTests(unittest.TestCase):
         self.assertFalse(self.ea.MAKING["active"])
         st = self.call("GET", "/api/elsewhere")[1]
         self.assertEqual((st["title"], st["count"], st["ready"]), ("Modpack Big Pack", 2, 0))
+        self.assertIn("Every mod and file that comes with the modpack Big Pack", st["about"])
         self.assertIn('url = "https://cdn.modrinth.com/data/big.jar"', self.call("GET", "/api/elsewhere/list")[1]["text"])
         inbox = self.g / "inbox" / "files"
         inbox.mkdir(parents=True)
@@ -155,7 +156,9 @@ class ElsewhereApiTests(unittest.TestCase):
         self.call("POST", "/api/elsewhere/play")
         self.assertIsNone(self.ea.MAKING["error"])
         st = self.call("GET", "/api/elsewhere")[1]
-        self.assertEqual((st["title"], st["count"], st["size"]), ("Play Survival+", 2, 7))
+        self.assertEqual((st["title"], st["count"], st["size"]), ("Game files for Survival+", 2, 7))
+        self.assertIn("Minecraft 1.21.1 with Fabric 0.16.9", st["about"])
+        self.assertIn("Not your mods", st["about"])
         self.assertTrue(st["command"].startswith("curl.exe"))
 
     def test_content_plan_lists_mod_and_dependencies(self):
@@ -170,6 +173,7 @@ class ElsewhereApiTests(unittest.TestCase):
         st = self.call("GET", "/api/elsewhere")[1]
         self.assertIsNone(st["making"]["error"])
         self.assertEqual((st["title"], st["count"]), ("Iris for Survival+", 2))
+        self.assertIn("The mod Iris plus 1 mod it needs, for the modpack Survival+ (iris.jar, fabric-api.jar)", st["about"])
         text = self.call("GET", "/api/elsewhere/list")[1]["text"]
         self.assertIn("iris.jar", text)
         self.assertIn("fabric-api.jar", text)

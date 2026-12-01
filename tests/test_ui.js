@@ -91,7 +91,7 @@ async function withPage(apiState, fn, viewport) {
     if (u.pathname === '/api/mod-sets/apply') return json({ sets: ['Performance', 'Shaders'], active: 'Shaders', changed: 1 });
     if (u.pathname === '/api/bulk') return json({ done: 2, skipped: [] });
     if (u.pathname === '/api/downloads') return json({ today: 52428800, week: 1073741824, month: 2147483648, days: [] });
-    if (u.pathname === '/api/elsewhere') return json({ making: ELSEWHERE_MAKING, exists: true, title: 'Play Survival+', count: 4123, size: 734003200,
+    if (u.pathname === '/api/elsewhere') return json({ making: ELSEWHERE_MAKING, exists: true, title: 'Game files for Survival+', about: 'Minecraft 1.21.1 with Fabric 0.16.9: the game, its libraries…', count: 4123, size: 734003200,
       command: 'curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt', command_other: 'curl --parallel …',
       ready: 0, missing: ['abc'], missing_count: 4123, inbox: 'C:/mc-helper/inbox', list_dir: 'C:/mc-helper/download-elsewhere' });
     if (u.pathname === '/api/elsewhere/list') return json({ text: 'url = "https://x"\noutput = "files/abc"\n' });
@@ -655,6 +655,7 @@ const tests = {
     await withPage(state(), async (page, posts, setState) => {
       await page.waitForTimeout(500);
       ELSEWHERE_MAKING = { active: true, error: null };
+      assert.ok((await page.locator('#play-elsewhere').innerText()).includes('Minecraft 1.21.1 + Fabric for Survival+'));
       await page.locator('#play-elsewhere').click();
       await page.waitForTimeout(300);
       assert.ok(posts.some((p) => p.path === '/api/elsewhere/play'));
@@ -662,6 +663,9 @@ const tests = {
       ELSEWHERE_MAKING = { active: false, error: null };
       await page.getByText('4,123 files').waitFor({ timeout: 3000 });
       await page.getByText('700.0 MB').waitFor({ timeout: 2000 });
+      await page.getByText('This list downloads: Game files for Survival+').waitFor({ timeout: 2000 });
+      await page.getByText('Minecraft 1.21.1 with Fabric 0.16.9: the game').waitFor({ timeout: 2000 });
+      await page.getByText("Things waiting in the Queue aren't in it").waitFor({ timeout: 2000 });
       await page.getByText('curl.exe --parallel').waitFor({ timeout: 2000 });
       await page.locator('#elsewhere-area').getByRole('button', { name: 'Copy' }).click();
       const copied = await page.evaluate(() => window.__copied);
@@ -698,7 +702,7 @@ const tests = {
       await page.route('**/api/install', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ queued: true, position: 3 }) }));
       await page.locator('#results li', { hasText: 'Iris Shaders' }).getByRole('button', { name: 'Install', exact: true }).click();
       await page.getByRole('button', { name: 'Queued (#3)' }).waitFor({ timeout: 3000 });
-      await page.getByRole('button', { name: /Queue \(2 waiting, 1 failed\)/ }).click();
+      await page.getByRole('button', { name: 'Queue: 2 waiting · 1 failed' }).click();
       await page.getByText('Now: Downloading lithium.jar').waitFor({ timeout: 3000 });
       await page.locator('#queue-list li').first().getByText('Install Sodium into Survival+').waitFor({ timeout: 3000 });
       await page.getByText('No version of this mod').waitFor({ timeout: 2000 });

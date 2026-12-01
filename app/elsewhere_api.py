@@ -9,6 +9,7 @@ import mods_api
 import packs_api
 import relay
 import store
+from loaders import LOADER_NAMES
 from server import api
 
 PLAN_DIR = config.ROOT / "download-elsewhere"
@@ -74,7 +75,12 @@ def post_plan_play(query, body):
                 version.install()
             except relay.Collected:
                 pass
-        elsewhere.save_plan(PLAN_DIR, f"Play {pack['name']}", entries)
+        loader = pack["loader"]
+        what = f"Minecraft {pack['mc_version']}" + ("" if loader == "vanilla" else f" with {LOADER_NAMES.get(loader, loader)} {pack.get('loader_version') or ''}".rstrip())
+        elsewhere.save_plan(PLAN_DIR, f"Game files for {pack['name']}", entries,
+                            f"{what}: the game, its libraries, sounds and textures, and Java — only the files "
+                            f"you don't have yet. Not your mods, resource packs or shaders: those have their "
+                            f"own \"Elsewhere…\" button next to Install.")
     return _start(work)
 
 
@@ -94,7 +100,10 @@ def post_plan_modpack(query, body):
         entries = [{"url": (x.get("downloads") or [""])[0], "sha1": (x.get("hashes") or {}).get("sha1"),
                     "size": x.get("fileSize"), "name": os.path.basename(x["path"])}
                    for x in parsed["files"] if not store.has((x.get("hashes") or {}).get("sha1"))]
-        elsewhere.save_plan(PLAN_DIR, f"Modpack {title}", entries)
+        elsewhere.save_plan(PLAN_DIR, f"Modpack {title}", entries,
+                            f"Every mod and file that comes with the modpack {title} (version "
+                            f"{version.get('version_number') or '?'}). Not Minecraft itself: after installing the "
+                            f"modpack, use \"Game files elsewhere…\" under Play for that.")
     return _start(work)
 
 
@@ -115,7 +124,11 @@ def post_plan_content(query, body):
             title = mods._api("GET", f"/project/{project_id}").get("title") or project_id
         except mods.ModError:
             title = project_id
-        elsewhere.save_plan(PLAN_DIR, f"{title} for {pack['name']}", _entries(files))
+        names = [f.get("filename") or "" for f in files]
+        extra = f" plus {len(files) - 1} mod{'s' if len(files) > 2 else ''} it needs" if len(files) > 1 else ""
+        elsewhere.save_plan(PLAN_DIR, f"{title} for {pack['name']}", _entries(files),
+                            f"The {mods.KIND_NAMES[kind]} {title}{extra}, for the modpack {pack['name']} "
+                            f"({', '.join(n for n in names if n)}).")
     return _start(work)
 
 
