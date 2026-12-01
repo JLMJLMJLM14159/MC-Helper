@@ -17,8 +17,7 @@ function markdown(text) {
 function closeOverlays() {
   const c = $('content');
   c.classList.remove('overlay');
-  $('details').hidden = true;
-  $('skin-area').hidden = true;
+  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area']) $(id).hidden = true;
   c.querySelectorAll(':scope > [data-hidden-by-overlay]').forEach((n) => { n.hidden = false; n.removeAttribute('data-hidden-by-overlay'); });
 }
 
@@ -350,7 +349,6 @@ async function renderPackTab() {
   const iconInput = filePicker('image/png', async (f) => {
     try { await call('POST', '/api/pack-icon', { png_b64: await readFileB64(f) }); renderPackTab(); } catch (e) { showError(e.message); }
   });
-  const importInput = filePicker('.mrpack', (f) => importMrpack(f));
   const exportNote = el('span', { class: 'muted', style: 'font-size: 13px;' });
   const exportBtn = el('button', {}, 'Export .mrpack');
   exportBtn.addEventListener('click', async () => {
@@ -362,7 +360,7 @@ async function renderPackTab() {
       el('div', { class: 'muted' }, `${pack.mc_version} · ${LOADER_LABELS[pack.loader] || pack.loader}`),
       el('div', { class: 'muted', style: 'font-size: 13px;' }, `Played ${fmtPlay(stats.play_seconds || 0)}` + (stats.last_played ? ` · Last played ${fmtDate(stats.last_played)}` : ' · Not played yet'))),
     el('div', { class: 'row' }, el('button', { onclick: () => iconInput.click() }, 'Change icon'), iconInput, exportBtn,
-      el('button', { onclick: () => importInput.click() }, 'Import .mrpack'), importInput));
+));
 
   const st = info.settings || {};
   const field = (id, label, value, placeholder) => el('label', {}, label, el('input', { id, type: 'text', value: value == null ? '' : String(value), placeholder }));
@@ -611,4 +609,51 @@ async function importMrpack(file) {
     if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
   } catch (e) { showError(e.message); }
   poll();
+}
+
+// ---------- choose modpack ----------
+function openChooser() {
+  showOverlay('chooser-area');
+  renderChooser();
+  loadPacks();
+}
+
+function renderChooser() {
+  const area = $('chooser-area');
+  const busy = !!state.busy || !!(state.task && state.task.active);
+  const importInput = filePicker('.mrpack', (f) => { importMrpack(f); closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); });
+  const pick = async (p) => {
+    if (p.folder !== selectedFolder) await packAction('/api/packs/select', { folder: p.folder });
+    if (!pageError) { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); }
+  };
+  const rows = packList.map((p) => {
+    const current = p.folder === selectedFolder;
+    const name = el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => pick(p) }, p.name),
+      el('div', { class: 'sub' }, `Minecraft ${p.mc_version} · ${LOADER_LABELS[p.loader] || p.loader}`));
+    const selectBtn = el('button', { class: current ? '' : 'primary', onclick: () => pick(p) }, current ? 'Selected' : 'Select');
+    selectBtn.disabled = busy && !current;
+    const del = el('button', { onclick: () => {
+      if (confirm(`Move "${p.name}" to deleted-packs? Its worlds are kept there.`)) packAction('/api/packs/delete', { folder: p.folder });
+    } }, 'Delete');
+    del.disabled = busy;
+    return el('li', { class: `mod${current ? ' current' : ''}` }, name, selectBtn,
+      el('button', { onclick: () => {
+        const n = prompt('New name for this modpack:', p.name);
+        if (n && n.trim()) packAction('/api/packs/rename', { folder: p.folder, name: n.trim() });
+      } }, 'Rename'),
+      el('button', { onclick: () => {
+        const n = prompt('Name for the copy (mods and config are copied, worlds are not):', `${p.name} copy`);
+        if (n && n.trim()) packAction('/api/packs/duplicate', { folder: p.folder, name: n.trim() });
+      } }, 'Duplicate'),
+      del);
+  });
+  area.replaceChildren(
+    el('button', { onclick: () => { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); } }, '← Back'),
+    el('h2', {}, 'Choose a modpack'),
+    el('div', { class: 'chooser-actions' },
+      el('button', { class: 'primary', onclick: () => openNewPack(false) }, '+ Create new modpack'),
+      el('button', { onclick: () => selectTab('modpack') }, 'Browse modpacks'),
+      el('button', { onclick: () => importInput.click(), title: 'Makes a new modpack from a .mrpack file' }, 'Import .mrpack'), importInput),
+    el('h3', {}, 'Your modpacks'),
+    rows.length ? el('ul', { id: 'chooser-list' }, ...rows) : el('p', { class: 'muted' }, 'No modpacks yet.'));
 }

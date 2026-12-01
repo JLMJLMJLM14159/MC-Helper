@@ -69,7 +69,14 @@
   button.chosen { background: var(--accent); color: var(--accent-text); border-color: transparent; }
   select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0; }
   #pack { flex: 1 1 240px; }
-  #new-pack { margin-top: 12px; display: grid; gap: 8px; }
+  #new-pack { margin-top: 12px; display: grid; gap: 10px; max-width: 520px; }
+  #new-pack label { display: grid; gap: 4px; font-size: 13px; }
+  .pack-choose { display: grid; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; }
+  .pack-choose .pc-action { color: var(--accent, #4c8bf5); font-size: 13px; margin-top: 4px; }
+  .chooser-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+  #chooser-list li.mod { padding: 8px; }
+  #chooser-list li.mod.current { background: color-mix(in srgb, var(--line) 45%, transparent); border-radius: 8px; }
+  #chooser-area h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
   .muted { color: var(--muted); }
   ul { list-style: none; margin: 0; padding: 0; }
   li.mod { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -168,32 +175,13 @@
         </div>
       </div>
     </section>
-    <section class="card">
-      <div class="row">
-        <select id="pack" aria-label="Modpack"></select>
-        <button id="pack-new">+ New</button>
-        <button id="pack-dup">Duplicate</button>
-        <button id="pack-rename">Rename</button>
-        <button id="pack-delete">Delete</button>
-      </div>
-      <div id="new-pack" hidden>
-        <p id="first-pack" class="muted" style="margin: 0;">Create your first modpack.</p>
-        <div class="row">
-          <input id="new-name" type="text" placeholder="Modpack name">
-          <select id="new-version" aria-label="Minecraft version"></select>
-        </div>
-        <div class="row">
-          <button data-loader="fabric">Fabric</button>
-          <button data-loader="neoforge">NeoForge</button>
-          <button data-loader="forge">Forge</button>
-          <button data-loader="vanilla">Vanilla</button>
-          <span id="loader-note" class="muted"></span>
-        </div>
-        <div class="row">
-          <button id="create" class="primary">Create</button>
-          <button id="cancel-new">Cancel</button>
-        </div>
-      </div>
+    <section class="card" id="pack-card">
+      <button id="choose-pack" class="pack-choose" title="Choose, create, browse or import a modpack">
+        <span class="muted" style="font-size: 12px;">Modpack</span>
+        <b id="choose-pack-name">No modpack yet</b>
+        <span id="choose-pack-sub" class="muted" style="font-size: 13px;"></span>
+        <span class="pc-action">Choose modpack…</span>
+      </button>
     </section>
     <section class="card play">
       <button id="play" class="primary">▶ Play</button>
@@ -223,13 +211,33 @@
       <button role="tab" data-kind="resourcepack">Resource packs</button>
       <button role="tab" data-kind="shader">Shaders</button>
       <button role="tab" data-kind="datapack">Data packs</button>
-      <button role="tab" data-kind="modpack">Find a modpack</button>
       <button role="tab" data-kind="pack">Pack</button>
       <button role="tab" data-kind="log">Log</button>
     </div>
     <div id="details" hidden></div>
     <div id="skin-area" hidden></div>
     <div id="elsewhere-area" hidden></div>
+    <div id="chooser-area" hidden></div>
+    <div id="newpack-area" hidden>
+      <button id="cancel-new">← Back</button>
+      <h2>Create a modpack</h2>
+      <p id="first-pack" class="muted">Create your first modpack.</p>
+      <div id="new-pack">
+        <label class="muted">Name <input id="new-name" type="text" placeholder="Modpack name"></label>
+        <label class="muted">Minecraft version <select id="new-version" aria-label="Minecraft version"></select></label>
+        <div class="muted">Loader</div>
+        <div class="row">
+          <button data-loader="fabric">Fabric</button>
+          <button data-loader="neoforge">NeoForge</button>
+          <button data-loader="forge">Forge</button>
+          <button data-loader="vanilla">Vanilla</button>
+          <span id="loader-note" class="muted"></span>
+        </div>
+        <div class="row">
+          <button id="create" class="primary">Create</button>
+        </div>
+      </div>
+    </div>
     <div id="pack-area" hidden></div>
     <div id="log-area" hidden>
       <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
@@ -248,6 +256,10 @@
       <p class="muted" style="font-size: 13px; margin: 8px 0 0;">Also saved in logs\mc-helper.log in the MC Helper folder.</p>
     </div>
     <div id="browse-area">
+    <div id="modpack-bar" class="row" hidden style="margin-bottom: 8px;">
+      <button id="modpack-back">← Back to my modpacks</button>
+      <h2 style="margin: 0;">Browse modpacks</h2>
+    </div>
     <div id="shader-banner" class="banner warn" hidden></div>
     <div id="dp-note" class="banner warn" hidden>
       Vanilla adds data packs when you create a world: <b>Create World → More → Data Packs</b>, then drag
@@ -301,6 +313,7 @@ let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
 let wasLocked = false;      // reload once a key unlocks the page
 let packList = [];
+let selectedFolder = null;
 let newLoader = null;
 const LOADER_NAMES = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', vanilla: 'Vanilla' };
 const isVanilla = () => !!(state.pack && state.pack.loader === 'vanilla');
@@ -340,10 +353,9 @@ function render() {
   $('version').textContent = pack ? `${pack.name} · Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader]}` : 'No modpack yet';
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
   $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
-  for (const id of ['pack-dup', 'pack-rename']) $(id).disabled = !pack;
   document.querySelector('[role=tab][data-kind=mod]').hidden = isVanilla();
-  $('pack-delete').disabled = !pack || !!state.busy;
-  $('pack').disabled = !packList.length || !!state.busy;
+  $('choose-pack-name').textContent = pack ? pack.name : 'No modpack yet';
+  $('choose-pack-sub').textContent = pack ? `Minecraft ${pack.mc_version} · ${LOADER_NAMES[pack.loader] || pack.loader}` : '';
   $('no-ext').hidden = !!state.extension_connected;
   const err = pageError || state.error;
   $('error').hidden = !err;
@@ -423,20 +435,15 @@ async function loadPacks() {
   try {
     const { packs, selected } = await call('GET', '/api/packs');
     packList = packs;
-    const sel = $('pack');
-    sel.replaceChildren(...packs.map((p) => {
-      const o = el('option', { value: p.folder }, packLabel(p));
-      if (p.folder === selected) o.selected = true;
-      return o;
-    }));
-    sel.disabled = !packs.length || !!state.busy;
-    if (!packs.length) openNewPack(true);
+    selectedFolder = selected;
+    if (!$('chooser-area').hidden && typeof renderChooser === 'function') renderChooser();
+    if (!packs.length && $('newpack-area').hidden) openNewPack(true);
   } catch (e) { showError(e.message); }
 }
 
 let versionsLoaded = false;
 async function openNewPack(first = false) {
-  $('new-pack').hidden = false;
+  showOverlay('newpack-area');
   $('first-pack').hidden = !first;
   $('cancel-new').hidden = first;
   if (!versionsLoaded) {
@@ -469,8 +476,9 @@ document.querySelectorAll('[data-loader]').forEach((b) => b.addEventListener('cl
   newLoader = b.dataset.loader;
 }));
 $('new-version').addEventListener('change', checkLoaders);
-$('pack-new').addEventListener('click', () => openNewPack(false));
-$('cancel-new').addEventListener('click', () => { $('new-pack').hidden = true; });
+$('cancel-new').addEventListener('click', () => openChooser());
+$('choose-pack').addEventListener('click', () => openChooser());
+$('modpack-back').addEventListener('click', () => openChooser());
 
 $('create').addEventListener('click', async () => {
   const name = $('new-name').value.trim() || `${$('new-version').value} ${LOADER_NAMES[newLoader] || ''}`.trim();
@@ -479,9 +487,9 @@ $('create').addEventListener('click', async () => {
   $('create').disabled = true;
   try {
     await call('POST', '/api/packs', { name, mc_version: $('new-version').value, loader: newLoader });
-    $('new-pack').hidden = true;
     $('new-name').value = '';
     await loadPacks();
+    selectTab('mod');
     poll();
   } catch (e) { showError(e.message); }
   $('create').disabled = false;
@@ -493,22 +501,6 @@ async function packAction(path, body) {
   await loadPacks();
   poll();
 }
-
-$('pack').addEventListener('change', () => packAction('/api/packs/select', { folder: $('pack').value }));
-$('pack-rename').addEventListener('click', () => {
-  const p = state.pack; if (!p) return;
-  const name = prompt('New name for this modpack:', p.name);
-  if (name && name.trim()) packAction('/api/packs/rename', { folder: p.folder, name: name.trim() });
-});
-$('pack-dup').addEventListener('click', () => {
-  const p = state.pack; if (!p) return;
-  const name = prompt('Name for the copy (mods and config are copied, worlds are not):', `${p.name} copy`);
-  if (name && name.trim()) packAction('/api/packs/duplicate', { folder: p.folder, name: name.trim() });
-});
-$('pack-delete').addEventListener('click', () => {
-  const p = state.pack; if (!p) return;
-  if (confirm(`Move "${p.name}" to deleted-packs? Its worlds are kept there.`)) packAction('/api/packs/delete', { folder: p.folder });
-});
 
 // ---------- sign in ----------
 $('signin-btn').addEventListener('click', async () => {
@@ -588,6 +580,7 @@ function selectTab(k) {
   $('installed-title').textContent = k === 'datapack' && isVanilla() ? 'Ready for new worlds' : `Installed ${KIND_TITLES[k].toLowerCase()}`;
   $('dp-note').hidden = !(k === 'datapack' && isVanilla());
   for (const id of ['installed-head', 'mods', 'mods-note']) $(id).hidden = k === 'modpack';
+  $('modpack-bar').hidden = k !== 'modpack';
   $('log-area').hidden = k !== 'log';
   $('pack-area').hidden = k !== 'pack';
   $('browse-area').hidden = k === 'log' || k === 'pack';
@@ -863,7 +856,7 @@ function renderTask() {
     if (t.error) showError(t.error);
     $('task-done').textContent = t.stopped ? 'Stopped.' : '';
     $('task-done').hidden = !t.stopped;
-    if (kind === 'modpack') loadPacks();  // a new pack was created and selected
+    loadPacks();  // a modpack install / import may have made and selected a new pack
     refreshContent();
   }
 }

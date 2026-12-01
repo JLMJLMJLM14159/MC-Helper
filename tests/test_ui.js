@@ -199,18 +199,25 @@ const tests = {
   },
   async 'pack selector lists packs and selects'() {
     await withPage(state(), async (page, posts) => {
-      const sel = page.locator('#pack');
-      await page.waitForFunction(() => document.querySelectorAll('#pack option').length === 2, null, { timeout: 3000 });
-      assert.ok((await sel.textContent()).includes('Old Forge (1.12.2 · Forge)'));
-      await sel.selectOption('old');
+      await page.locator('#choose-pack').getByText('Survival+').waitFor({ timeout: 3000 });
+      assert.ok((await page.locator('#choose-pack').innerText()).includes('Minecraft 1.21.1 · Fabric'));
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      const row = page.locator('#chooser-list li', { hasText: 'Old Forge' });
+      await row.getByText('Minecraft 1.12.2 · Forge').waitFor({ timeout: 3000 });
+      assert.ok(await page.locator('#chooser-list li', { hasText: 'Survival+' }).getByRole('button', { name: 'Selected' }).isVisible());
+      assert.ok(await page.locator('#browse-area').isHidden(), 'chooser replaces the content');
+      await row.getByRole('button', { name: 'Select' }).click();
       await page.waitForTimeout(300);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/packs/select').body, { folder: 'old' });
+      assert.ok(await page.locator('#chooser-area').isHidden(), 'chooser closes after picking');
       await page.getByRole('button', { name: /Play Survival\+/ }).waitFor({ timeout: 3000 });
     });
   },
   async 'new pack form disables unavailable loaders and creates'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('button', { name: '+ New' }).click();
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.getByRole('button', { name: '+ Create new modpack' }).click();
+      await page.getByRole('heading', { name: 'Create a modpack' }).waitFor({ timeout: 3000 });
       await page.locator('#new-version').selectOption('1.12.2');
       await page.waitForFunction(() => document.querySelector('[data-loader=fabric]').disabled
         && !document.querySelector('[data-loader=forge]').disabled, null, { timeout: 3000 });
@@ -223,23 +230,25 @@ const tests = {
   },
   async 'pack action error stays visible after polling'() {
     await withPage(state(), async (page) => {
-      await page.waitForFunction(() => document.querySelectorAll('#pack option').length === 2, null, { timeout: 3000 });
-      await page.getByRole('button', { name: 'Delete' }).click();
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.locator('#chooser-list li', { hasText: 'Survival+' }).getByRole('button', { name: 'Delete' }).click();
       await page.waitForTimeout(2500);  // several polls
       await page.getByText('Close Minecraft before deleting').waitFor({ timeout: 500 });
     });
   },
   async 'delete and pack switch disabled while playing'() {
     await withPage(state({ busy: true, status: 'Minecraft is running (Survival+)' }), async (page) => {
-      await page.waitForTimeout(800);
-      assert.ok(await page.getByRole('button', { name: 'Delete' }).isDisabled());
-      assert.ok(await page.locator('#pack').isDisabled());
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      const row = page.locator('#chooser-list li', { hasText: 'Old Forge' });
+      await row.waitFor({ timeout: 3000 });
+      assert.ok(await row.getByRole('button', { name: 'Delete' }).isDisabled());
+      assert.ok(await row.getByRole('button', { name: 'Select' }).isDisabled());
     });
   },
   async 'delete asks to confirm then posts'() {
     await withPage(state(), async (page, posts) => {
-      await page.waitForFunction(() => document.querySelectorAll('#pack option').length === 2, null, { timeout: 3000 });
-      await page.getByRole('button', { name: 'Delete' }).click();
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.locator('#chooser-list li', { hasText: 'Survival+' }).getByRole('button', { name: 'Delete' }).click();
       await page.waitForTimeout(300);
       const confirms = await page.evaluate(() => window.__confirms);
       assert.ok(confirms[0].includes('deleted-packs'), confirms[0]);
@@ -339,14 +348,19 @@ const tests = {
       });
     } finally { SHADER = { installed: true, mod: 'iris' }; }
   },
-  async 'find a modpack tab browses modpacks and installs one'() {
+  async 'browse modpacks (from the chooser) installs one'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('tab', { name: 'Find a modpack' }).click();
+      assert.strictEqual(await page.getByRole('tab', { name: 'Find a modpack' }).count(), 0, 'no separate tab any more');
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.getByRole('button', { name: 'Browse modpacks' }).click();
+      await page.getByRole('heading', { name: 'Browse modpacks' }).waitFor({ timeout: 3000 });
       await page.getByRole('button', { name: 'Install modpack' }).first().click();
       await page.waitForTimeout(300);
       assert.strictEqual(BROWSES.filter((b) => 'page' in b).at(-1).kind, 'modpack');
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body, { project_id: 'P1' });
       assert.ok(await page.locator('#mods').isHidden(), 'no installed list on the modpack tab');
+      await page.getByRole('button', { name: '← Back to my modpacks' }).click();
+      await page.getByRole('heading', { name: 'Choose a modpack' }).waitFor({ timeout: 3000 });
     });
   },
   async 'fast-failing task error is still shown'() {
@@ -385,7 +399,8 @@ const tests = {
   },
   async 'new pack can be vanilla'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('button', { name: '+ New' }).click();
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.getByRole('button', { name: '+ Create new modpack' }).click();
       await page.locator('#new-version').selectOption('1.12.2');
       await page.waitForFunction(() => !document.querySelector('[data-loader=vanilla]').disabled, null, { timeout: 3000 });
       await page.locator('[data-loader=vanilla]').click();
@@ -578,7 +593,7 @@ const tests = {
         got.push({ type: r.request().headers()['content-type'], body: r.request().postDataBuffer() });
         return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ started: true }) });
       });
-      await page.getByRole('tab', { name: 'Pack', exact: true }).click();
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
       await page.getByRole('button', { name: 'Import .mrpack' }).waitFor({ timeout: 3000 });
       await page.locator('input[type=file][accept=".mrpack"]').setInputFiles({ name: 'big.mrpack', mimeType: 'application/zip', buffer: Buffer.from('PK raw bytes') });
       await page.waitForTimeout(300);

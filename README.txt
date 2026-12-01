@@ -33,7 +33,12 @@ EVERY TIME
 MODPACKS
 --------
 Each modpack has its own Minecraft version, loader (Fabric, NeoForge or Forge),
-mods, settings and worlds. Pick one in the box at the top; "+ New" makes one.
+mods, settings and worlds. Click "Choose modpack..." (left side) to:
+- select one of your modpacks (each has Rename, Duplicate and Delete),
+- "+ Create new modpack" (name, Minecraft version, loader),
+- "Browse modpacks" on Modrinth,
+- "Import .mrpack" - this always makes a NEW modpack from the file (any
+  size); it never adds to the one you have selected.
 - Fabric: Minecraft 1.14 and newer. NeoForge: 1.20.1 and newer.
   Forge: 1.12.2 and newer.
 - Files: game\packs\<pack>\ (mods, config, saves, options.txt, pack.json).
@@ -72,10 +77,10 @@ VANILLA MODPACKS
   * "Add to a world...": puts it straight into an existing world. Terrain packs
     only change chunks you haven't explored yet.
 
-FIND A MODPACK
---------------
-The "Find a modpack" tab searches Modrinth modpacks (Fabric, NeoForge, Forge).
-Installing one creates a new modpack in the box at the top with everything in it.
+BROWSE MODPACKS
+---------------
+"Choose modpack..." -> "Browse modpacks" searches Modrinth modpacks (Fabric,
+NeoForge, Forge). Installing one creates a new modpack with everything in it.
 
 Like the Modrinth App, what came with the modpack is shown in its own locked
 section ("From the modpack"): you can turn those mods off, but not remove or
@@ -102,7 +107,7 @@ MANAGING A MODPACK (the Pack tab)
   overwrites), delete (moved to game\deleted-worlds).
 - Screenshots, and the multiplayer server list (close Minecraft first).
 - Export .mrpack (saved in the exports folder) to share or upload to
-  Modrinth; Import .mrpack to make a modpack from a file (any size).
+  Modrinth. (Import .mrpack is in "Choose modpack...".)
 
 MODS
 ----
