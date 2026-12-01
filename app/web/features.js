@@ -28,7 +28,7 @@ function safeUrl(url) {
 function closeOverlays() {
   const c = $('content');
   c.classList.remove('overlay');
-  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area']) $(id).hidden = true;
+  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area', 'account-area']) $(id).hidden = true;
   c.querySelectorAll(':scope > [data-hidden-by-overlay]').forEach((n) => { n.hidden = false; n.removeAttribute('data-hidden-by-overlay'); });
 }
 
@@ -194,6 +194,26 @@ async function loadVersions() {
   } catch (e) { list.replaceChildren(el('li', { class: 'muted' }, `Couldn't load: ${e.message}`)); }
 }
 
+// Does this version fit the selected modpack? Mods (and anything a loader has to load)
+// must match exactly; resource packs and shaders only get a warning.
+function versionFit(v, pack, k) {
+  const mcs = v.game_versions || [];
+  const loaders = v.loaders || [];
+  const mcOk = mcs.includes(pack.mc_version);
+  const loaderName = LOADER_LABELS[pack.loader] || pack.loader;
+  let loaderOk = true;
+  if (k === 'mod') loaderOk = loaders.includes(pack.loader);
+  else if (k === 'datapack') loaderOk = loaders.includes('datapack') || loaders.includes(pack.loader);
+  else if (k === 'shader' && pack.loader === 'vanilla') loaderOk = loaders.includes('vanilla');
+  const needs = [mcOk ? null : versionRange(mcs), loaderOk ? null : loaders.map((l) => LOADER_LABELS[l] || l).join(' / ')].filter(Boolean).join(' · ');
+  const strict = k === 'mod' || k === 'datapack' || (k === 'shader' && pack.loader === 'vanilla');
+  if (mcOk && loaderOk) return { ok: true };
+  if (strict || !loaderOk) {
+    return { ok: false, why: `Doesn't fit ${pack.name} (Minecraft ${pack.mc_version} · ${loaderName}) — this version is for ${needs}` };
+  }
+  return { ok: true, warn: `Made for ${versionRange(mcs)} — it may still work in ${pack.mc_version}` };
+}
+
 function versionRow(v) {
   const typeBadge = el('span', { class: 'chip', style: v.version_type === 'release' ? '' : 'color: var(--up);' }, v.version_type);
   const changelog = el('div', { class: 'changelog', hidden: '' });
@@ -203,9 +223,35 @@ function versionRow(v) {
     changelog.hidden = !changelog.hidden;
   });
   const buttons = [];
-  if (state.pack && dv.kind !== 'modpack') {
+  let fitNote = null;
+  if (dv.kind === 'modpack') {
+    const usable = (v.loaders || []).some((l) => ['fabric', 'neoforge', 'forge'].includes(l));
+    const inst = el('button', { title: 'Makes a new modpack with this version' }, 'Install this version');
+    if (!usable) {
+      inst.disabled = true;
+      fitNote = el('div', { class: 'fit-note' }, `Uses ${(v.loaders || []).map((l) => LOADER_LABELS[l] || l).join(', ') || 'a loader'} — MC Helper can't install that`);
+    }
+    inst.addEventListener('click', () => {
+      inst.disabled = true;
+      contentAction('POST', '/api/install-modpack', { project_id: dv.project.id, version_id: v.id, title: `${dv.project.title} ${v.version_number}` })
+        .then((r) => { if (r && r.queued) inst.textContent = `Queued (#${r.position})`; });
+    });
+    buttons.push(inst);
+  } else if (state.pack) {
+    const fit = versionFit(v, state.pack, dv.kind);
     const inst = el('button', {}, 'Install this version');
-    inst.addEventListener('click', () => { inst.disabled = true; contentAction('POST', '/api/install-version', { kind: dv.kind, version_id: v.id }); });
+    if (!fit.ok) {
+      inst.disabled = true;
+      inst.title = fit.why;
+      fitNote = el('div', { class: 'fit-note' }, fit.why);
+    } else if (fit.warn) {
+      fitNote = el('div', { class: 'fit-note warn' }, fit.warn);
+    }
+    inst.addEventListener('click', () => {
+      inst.disabled = true;
+      contentAction('POST', '/api/install-version', { kind: dv.kind, version_id: v.id })
+        .then((r) => { if (r && r.queued) inst.textContent = `Queued (#${r.position})`; });
+    });
     buttons.push(inst);
     if (dv.kind === 'mod') {
       const pinned = dv.pins[dv.project.id] === v.id;
@@ -220,7 +266,7 @@ function versionRow(v) {
   return el('li', { class: 'mod', style: 'flex-wrap: wrap;' },
     el('div', { class: 'grow' }, title,
       el('div', { class: 'sub' }, `${v.version_number} · ${versionRange(v.game_versions)} · ${(v.loaders || []).map((l) => LOADER_LABELS[l] || l).join(', ')} · ${fmtDate(v.date_published)} · ⬇ ${fmtCount(v.downloads || 0)}`),
-      changelog),
+      fitNote, changelog),
     typeBadge, ...buttons);
 }
 
@@ -492,7 +538,24 @@ let skinInfo = null;
 
 function openAccount(sub) {
   if (sub) accountSub = sub;
-  selectTab('account');
+  showOverlay('account-area');
+  renderAccountTab();
+}
+$('open-account').addEventListener('click', () => openAccount());
+
+// The little face on the Account card (from the skin, fetched once per account).
+let faceFor = null;
+let faceSkin = null;
+async function drawAccountFace() {
+  const a = state.account;
+  if (!a || faceFor === a.email) return;
+  faceFor = a.email;
+  try { faceSkin = await call('GET', '/api/skin'); } catch (_) { faceSkin = null; }
+  paintFace();
+}
+function paintFace() {
+  const box = $('account-face');
+  box.replaceChildren(faceSkin && faceSkin.skin_url ? skinFront(iconSrc(faceSkin.skin_url), faceSkin.variant === 'slim', 2) : el('div', { class: 'ph', style: 'width: 32px; height: 64px;' }));
 }
 const openSkin = () => openAccount('skin');  // (older callers)
 
@@ -535,13 +598,14 @@ function capeFront(url) {
 async function renderAccountTab() {
   const area = $('account-area');
   const a = state.account;
+  const back = () => el('button', { onclick: () => { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); } }, '← Back');
   if (!a) {
-    area.replaceChildren(el('h2', {}, 'Account'), el('p', { class: 'muted' }, 'Not signed in — sign in on the left.'));
+    area.replaceChildren(back(), el('h2', {}, 'Account'), el('p', { class: 'muted' }, 'Not signed in — sign in on the left.'));
     return;
   }
-  area.replaceChildren(el('h2', {}, 'Account'), el('p', { class: 'muted' }, 'Loading…'));
+  area.replaceChildren(back(), el('h2', {}, 'Account'), el('p', { class: 'muted' }, 'Loading…'));
   try { skinInfo = await call('GET', '/api/skin'); } catch (e) { skinInfo = { error: e.message }; }
-  if (kind !== 'account') return;
+  if ($('account-area').hidden) return;
   if (!knownAccounts.length) { try { knownAccounts = (await call('GET', '/api/accounts')).accounts; } catch (_) {} }
   drawAccountTab();
 }
@@ -559,7 +623,7 @@ function drawAccountTab() {
     el('ul', { class: 'acct-list' },
       el('li', {}, el('div', { class: 'grow' }, el('b', {}, a.username), el('div', { class: 'sub' }, `${a.email || ''} · signed in now`))),
       ...others.map((x) => el('li', {}, el('div', { class: 'grow' }, el('b', {}, x.username), el('div', { class: 'sub' }, x.email)),
-        el('button', { onclick: async () => { await useAccount(x); knownAccounts = []; renderAccountTab(); } }, 'Switch to this'),
+        el('button', { onclick: async () => { await useAccount(x); knownAccounts = []; faceFor = null; await poll(); renderAccountTab(); } }, 'Switch to this'),
         el('button', { onclick: async () => {
           if (!confirm(`Forget ${x.username} (${x.email}) on this computer?`)) return;
           try { knownAccounts = (await call('POST', '/api/accounts/forget', { email: x.email })).accounts; } catch (e) { showError(e.message); }
@@ -570,7 +634,10 @@ function drawAccountTab() {
   const subtabs = el('div', { class: 'subtabs', role: 'tablist' }, ...[['skin', 'Skin'], ['cape', `Cape${(sk.capes || []).length ? ` (${sk.capes.length})` : ''}`]].map(([key, label]) =>
     el('button', { role: 'tab', 'aria-selected': String(accountSub === key), onclick: () => { accountSub = key; drawAccountTab(); } }, label)));
   const body = sk.error ? el('p', { class: 'banner err' }, sk.error) : accountSub === 'cape' ? capeSection(sk) : skinSection(sk);
-  area.replaceChildren(el('h2', {}, 'Account'), head, accounts, el('h3', { style: 'margin-top: 18px;' }, 'Skin & cape'),
+  faceSkin = sk.error ? faceSkin : sk;  // keep the card's face in step with changes made here
+  paintFace();
+  area.replaceChildren(el('button', { onclick: () => { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); } }, '← Back'),
+    el('h2', {}, 'Account'), head, accounts, el('h3', { style: 'margin-top: 18px;' }, 'Skin & cape'),
     el('p', { class: 'muted', style: 'font-size: 13px; margin: 0;' }, 'These change your account everywhere: every modpack, other launchers and servers.'),
     subtabs, body);
 }
@@ -1036,7 +1103,7 @@ function packIcon(folder) {
 
 // ---------- keyboard shortcuts ----------
 // Esc = Back (closes the open screen, like its ← Back button), / = jump to the search box.
-const OVERLAYS = ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area'];
+const OVERLAYS = ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area', 'account-area'];
 document.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
   if (e.key === 'Escape') {

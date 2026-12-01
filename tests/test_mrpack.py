@@ -170,6 +170,19 @@ class FinalReviewMrpackTests(unittest.TestCase):
             del self.mr.versions["pk"]
         self.assertEqual(packs.list_packs(self.g), [])
 
+    def test_install_a_chosen_modpack_version(self):
+        self.mr.files["https://cdn.modrinth.com/data/old.jar"] = b"OLD"
+        self.mr.files["https://cdn.modrinth.com/data/new.jar"] = b"NEW"
+        self.mr.add("pk", "Cool Pack", "pk-old", "cool-1.mrpack",
+                    make_mrpack([entry("mods/old.jar", b"OLD")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}),
+                    loaders=("fabric",), kind="modpack")
+        self.publish(make_mrpack([entry("mods/new.jar", b"NEW")], {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}))
+        pack = mrpack.install_modpack(self.g, "pk", version_id="pk-old")
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertTrue((d / "mods" / "old.jar").is_file())
+        self.assertFalse((d / "mods" / "new.jar").exists())
+        self.assertEqual(packs._read(d)["modpack"]["version_id"], "pk-old")
+
     def test_interrupted_install_keeps_downloaded_files(self):
         import store
         store.configure(self.g / "cache")

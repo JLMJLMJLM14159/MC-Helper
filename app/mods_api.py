@@ -467,9 +467,10 @@ def post_install_shader_mod(query, body):
 def post_install_modpack(query, body):
     import mrpack
     project_id = str(body.get("project_id", ""))
+    version_id = str(body.get("version_id") or "")
 
     def work(progress):
-        pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress)
+        pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress, version_id=version_id)
         packs_api.select(pack["folder"])
     title = str(body.get("title") or "")[:80]
     return _background(f"Install the modpack {title}" if title else "Downloading the modpack file…", work)

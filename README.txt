@@ -101,6 +101,9 @@ description, every version (filter by loader, Minecraft version, release or
 beta; click a version for its changelog), pictures, what it needs, and for
 modpacks the mods inside. "Install this version" installs exactly that one;
 "Pin" keeps it there when you click Update all.
+- Versions tab: "Install this version" on every version (for a modpack it makes
+  a new modpack with that version). A mod version that doesn't fit your pack's
+  Minecraft version or loader is greyed out and says why.
 
 MANAGING A MODPACK (the Pack tab)
 ---------------------------------
@@ -133,7 +136,7 @@ MODS
 
 ACCOUNT, SKIN AND CAPE
 ----------------------
-The Account tab (or "Skin & cape" at the top left) shows who's signed in, the
+The Account card (top left; click it) opens a screen showing who's signed in, the
 other accounts on this computer (switch / remove / add another), and:
 - Skin: a preview of your skin; upload a new 64x64 PNG (classic or slim arms)
   or reset to the default.

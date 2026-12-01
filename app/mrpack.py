@@ -71,8 +71,16 @@ def _pick_version(project_id: str) -> dict:
     return (releases or usable)[0]
 
 
-def install_modpack(game_dir: Path, project_id: str, progress=None) -> dict:
-    version = _pick_version(project_id)
+def install_modpack(game_dir: Path, project_id: str, progress=None, version_id: str = "") -> dict:
+    """Install a Modrinth modpack as a new pack: its newest usable version, or `version_id`."""
+    if version_id:
+        version = mods._api("GET", f"/version/{version_id}")
+        if version.get("project_id") not in (project_id, None) and project_id:
+            raise mods.ModError("That version belongs to a different modpack")
+        if not set(version.get("loaders", [])) & set(LOADER_DEPS.values()):
+            raise mods.ModError("That version uses a loader MC Helper doesn't support")
+    else:
+        version = _pick_version(project_id)
     file = mods._primary_file(version)
     if progress:
         progress("Downloading the modpack file…", 0, 1)

@@ -48,8 +48,9 @@ const PROJECT = { id: 'P1', title: 'Iris Shaders', description: 'shaders', body:
   issues_url: null, wiki_url: null, discord_url: null, license: { id: 'LGPL-3.0' }, members: [{ username: 'coderbot', role: 'Owner' }] };
 const VERSIONS = { items: [
   { id: 'v2', name: 'Iris 1.8.1', version_number: '1.8.1', version_type: 'release', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-20T00:00:00Z', downloads: 1000, changelog: 'Fixed **stuff**', filename: 'iris-1.8.1.jar', dependencies: [] },
-  { id: 'v1', name: 'Iris 1.8.0 beta', version_number: '1.8.0-beta', version_type: 'beta', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-01T00:00:00Z', downloads: 500, changelog: 'Beta', filename: 'iris-1.8.0.jar', dependencies: [] }],
-  total: 2, page: 1, pages: 1 };
+  { id: 'v1', name: 'Iris 1.8.0 beta', version_number: '1.8.0-beta', version_type: 'beta', game_versions: ['1.21.1'], loaders: ['fabric'], date_published: '2026-11-01T00:00:00Z', downloads: 500, changelog: 'Beta', filename: 'iris-1.8.0.jar', dependencies: [] },
+  { id: 'v0', name: 'Oculus 1.6', version_number: '1.6', version_type: 'release', game_versions: ['1.20.1'], loaders: ['forge'], date_published: '2026-10-01T00:00:00Z', downloads: 50, changelog: '', filename: 'oculus.jar', dependencies: [] }],
+  total: 3, page: 1, pages: 1 };
 const LOG_LINES = [
   { seq: 1, time: 1764500000, source: 'helper', level: 'info', text: 'Started: Installing Sodium' },
   { seq: 2, time: 1764500001, source: 'game', level: 'info', text: '[Render thread/INFO]: Setting user: Steve' },
@@ -526,6 +527,9 @@ const tests = {
       await page.locator('#dv-list li', { hasText: 'Iris 1.8.1' }).getByRole('button', { name: 'Install this version' }).click();
       await page.waitForTimeout(200);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-version').body, { kind: 'mod', version_id: 'v2' });
+      const misfit = page.locator('#dv-list li', { hasText: 'Oculus 1.6' });
+      assert.ok(await misfit.getByRole('button', { name: 'Install this version' }).isDisabled(), "a mod that doesn't fit can't be installed");
+      await misfit.getByText("Doesn't fit Survival+ (Minecraft 1.21.1 · Fabric) — this version is for 1.20.1 · Forge").waitFor({ timeout: 2000 });
       await page.locator('#dv-list li', { hasText: 'Iris 1.8.1' }).getByRole('button', { name: 'Pin' }).click();
       await page.waitForTimeout(200);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/pin').body, { project_id: 'P1', version_id: 'v2' });
@@ -619,9 +623,11 @@ const tests = {
   },
   async 'account tab: skin upload with arm style'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('button', { name: 'Skin & cape' }).click();
+      await page.locator('#account-card').getByText('Steve').waitFor({ timeout: 3000 });
+      assert.strictEqual(await page.getByRole('tab', { name: 'Account' }).count(), 0, 'not a tab: a card on the left');
+      await page.locator('#open-account').click();
       await page.getByRole('heading', { name: 'Upload a new skin' }).waitFor({ timeout: 3000 });
-      assert.strictEqual(await page.getByRole('tab', { name: 'Account' }).getAttribute('aria-selected'), 'true');
+      assert.ok(await page.locator('#browse-area').isHidden(), 'the account screen replaces the mods area');
       await page.getByText('Accounts on this computer').waitFor({ timeout: 2000 });
       await page.locator('#skin-file').setInputFiles({ name: 'skin.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') });
       await page.locator('#skin-slim').check();
@@ -634,7 +640,7 @@ const tests = {
   },
   async 'account tab: capes with previews, wear one or none'() {
     await withPage(state(), async (page, posts) => {
-      await page.getByRole('tab', { name: 'Account' }).click();
+      await page.locator('#open-account').click();
       await page.getByRole('tab', { name: 'Cape (2)' }).click();
       await page.getByText('Wearing: Migrator').waitFor({ timeout: 3000 });
       const van = page.locator('.cape-card', { hasText: 'Vanilla' });
@@ -954,21 +960,34 @@ const tests = {
     } finally { SLOW_INSTALLED = 0; }
   },
   async 'switch account: saved accounts, expired one asks Microsoft, or a new email'() {
-    await withPage(state(), async (page, posts) => {
-      await page.getByRole('button', { name: 'Switch account' }).click();
-      await page.getByRole('button', { name: /Use Steve again/ }).waitFor({ timeout: 3000 });
-      assert.ok(await page.locator('#email').isHidden(), 'no email box until you ask for one');
-      await page.getByRole('button', { name: /Use Alex/ }).click();
+    await withPage(state({ account: { username: 'Steve', email: 'steve@example.com' } }), async (page, posts) => {
+      await page.locator('#open-account').click();
+      const alex = page.locator('.acct-list li', { hasText: 'Alex' });
+      await alex.getByRole('button', { name: 'Switch to this' }).click();
       await page.getByText("Alex's sign-in has expired").waitFor({ timeout: 3000 });
       assert.strictEqual(await page.locator('#email').inputValue(), 'alex@example.com', 'email filled in');
       assert.ok(await page.locator('#email').isVisible());
-      await page.getByRole('button', { name: 'Cancel' }).click();
-      await page.getByRole('button', { name: 'Switch account' }).click();
-      await page.getByRole('button', { name: 'Use a different email…' }).click();
+      await page.locator('#signin').getByRole('button', { name: 'Cancel' }).click();
+      await page.getByRole('button', { name: '+ Add another account' }).click();
       assert.strictEqual(await page.locator('#email').inputValue(), '');
+      assert.ok(await page.locator('#email').isVisible());
       await page.getByRole('button', { name: /Use Steve again/ }).click();
       await page.waitForTimeout(300);
       assert.deepStrictEqual(posts.filter((p) => p.path === '/api/accounts/use').at(-1).body, { email: 'steve@example.com' });
+    });
+  },
+  async 'modpack versions can be installed one by one'() {
+    await withPage(state(), async (page, posts) => {
+      await page.getByRole('button', { name: /Choose modpack/ }).click();
+      await page.getByRole('button', { name: 'Browse modpacks' }).click();
+      await page.locator('#results').getByText('Iris Shaders').click();
+      await page.getByRole('tab', { name: 'Versions' }).click();
+      const forge = page.locator('#dv-list li', { hasText: 'Oculus 1.6' });
+      assert.ok(await forge.getByRole('button', { name: 'Install this version' }).isEnabled(), 'Forge modpacks are fine (a new pack is made)');
+      await page.locator('#dv-list li', { hasText: 'Iris 1.8.0 beta' }).getByRole('button', { name: 'Install this version' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body,
+        { project_id: 'P1', version_id: 'v1', title: 'Iris Shaders 1.8.0-beta' });
     });
   },
   async 'errors are shown'() {
