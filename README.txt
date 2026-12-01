@@ -122,8 +122,11 @@ SLOW DOWNLOADS
 - Parallel downloads (left column, under Downloads): how many files download at
   once through Firefox (default 16, up to 32). More can be faster when your VPN
   slows each connection down.
-- Download elsewhere: next to Play, and on a modpack's page. MC Helper makes a
-  list of every file it still needs (mc-download.txt). On a computer/network
+- Download elsewhere: next to Play (the game itself), and "Elsewhere..." next
+  to every Install button (a mod with the mods it needs, a resource pack,
+  shader, data pack or modpack). It works even while something else is
+  downloading. MC Helper makes a list of every file it still needs
+  (mc-download.txt). On a computer/network
   without the slowdown, put the list in a folder and run:
       curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt
   (Windows 10/11 already has curl; on Mac/Linux use "curl".) Copy the "files"

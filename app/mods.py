@@ -466,6 +466,53 @@ def install_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: s
     return {"added": [name], "where": KIND_FOLDERS[kind]}
 
 
+def _mod_files(project_id: str, mc_version: str, loader: str, installed: Set[str], seen: Set[str], out: List[dict]) -> None:
+    """The files `install` would download for a mod and its required dependencies."""
+    if project_id in installed or project_id in seen:
+        return
+    seen.add(project_id)
+    versions = _versions(project_id, [loader], mc_version)
+    if not versions:
+        raise ModError(f"No version of this mod for Minecraft {mc_version} with {LOADER_NAMES.get(loader, loader)}")
+    out.append(_primary_file(versions[0]))
+    for d in versions[0].get("dependencies") or []:
+        if d.get("dependency_type") == "required" and d.get("project_id"):
+            _mod_files(d["project_id"], mc_version, loader, installed, seen, out)
+
+
+def plan_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: str, loader: str) -> List[dict]:
+    """The files installing this would download (nothing is downloaded), for 'Download elsewhere'.
+    Mirrors install_content: mods bring their required dependencies; data packs bring Paxi
+    when that's how they'd be installed."""
+    _check_kind(kind)
+    mods_dir = pack_dir / "mods"
+    if loader == "vanilla":
+        if kind == "mod":
+            raise ModError("Vanilla modpacks can't have mods — make a Fabric, NeoForge or Forge modpack for those")
+        if kind == "datapack":
+            versions = _versions(project_id, ["datapack"], mc_version)
+            if not versions:
+                raise ModError(f"No version of this data pack for Minecraft {mc_version}")
+            return [_primary_file(versions[0])]
+    out: List[dict] = []
+    if kind == "mod" or (kind == "datapack" and _versions(project_id, [loader], mc_version)):
+        _mod_files(project_id, mc_version, loader, _installed_project_ids(mods_dir), set(), out)
+        return out
+    if kind == "datapack":
+        versions = _versions(project_id, ["datapack"], mc_version)
+        if not versions:
+            raise ModError(f"No version of this data pack for Minecraft {mc_version}")
+        paxi = _project_id("paxi")
+        installed = _installed_project_ids(mods_dir)
+        if paxi and paxi not in installed and _versions(paxi, [loader], mc_version):
+            _mod_files(paxi, mc_version, loader, installed, set(), out)
+        return out + [_primary_file(versions[0])]
+    versions = _versions(project_id, _kind_loaders(kind, loader), mc_version)
+    if not versions:
+        raise ModError(f"No version of this {KIND_NAMES[kind]} for Minecraft {mc_version}")
+    return [_primary_file(versions[0])]
+
+
 def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str] = None) -> None:
     _check_kind(kind)
     if kind == "mod":

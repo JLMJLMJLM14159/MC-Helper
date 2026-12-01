@@ -35,6 +35,7 @@ async function waitForServer() {
 let PACKS = null;
 let BROWSES = [];
 const EXTRA_INSTALLED = [];
+let ELSEWHERE_MAKING = { active: false, error: null };
 let SHADER = { installed: true, mod: 'iris' };
 let WORLDGEN = false;
 let SLOW_INSTALLED = 0;
@@ -85,7 +86,7 @@ async function withPage(apiState, fn, viewport) {
     QUERIES.push({ path: u.pathname, ...Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/project') return json(PROJECT);
     if (u.pathname === '/api/settings') return json({ parallel: 6 });
-    if (u.pathname === '/api/elsewhere') return json({ exists: true, title: 'Play Survival+', count: 4123, size: 734003200,
+    if (u.pathname === '/api/elsewhere') return json({ making: ELSEWHERE_MAKING, exists: true, title: 'Play Survival+', count: 4123, size: 734003200,
       command: 'curl.exe --parallel --parallel-max 8 --create-dirs --fail --retry 3 -K mc-download.txt', command_other: 'curl --parallel …',
       ready: 0, missing: ['abc'], missing_count: 4123, inbox: 'C:/mc-helper/inbox', list_dir: 'C:/mc-helper/download-elsewhere' });
     if (u.pathname === '/api/elsewhere/list') return json({ text: 'url = "https://x"\noutput = "files/abc"\n' });
@@ -631,11 +632,12 @@ const tests = {
   async 'download elsewhere: make list, copy command, save list, give files back'() {
     await withPage(state(), async (page, posts, setState) => {
       await page.waitForTimeout(500);
-      await page.getByRole('button', { name: 'Download elsewhere…' }).click();
+      ELSEWHERE_MAKING = { active: true, error: null };
+      await page.locator('#play-elsewhere').click();
       await page.waitForTimeout(300);
       assert.ok(posts.some((p) => p.path === '/api/elsewhere/play'));
       await page.getByText('Making the download list…').waitFor({ timeout: 2000 });
-      setState(state({ task: { seq: 7, active: false, label: 'Listed 4123 files', done: 1, total: 1, error: null } }));
+      ELSEWHERE_MAKING = { active: false, error: null };
       await page.getByText('4,123 files').waitFor({ timeout: 3000 });
       await page.getByText('700.0 MB').waitFor({ timeout: 2000 });
       await page.getByText('curl.exe --parallel').waitFor({ timeout: 2000 });
@@ -647,6 +649,19 @@ const tests = {
       assert.strictEqual((await dl).suggestedFilename(), 'mc-download.txt');
       await page.getByRole('button', { name: 'Add files from inbox' }).click();
       await page.getByText('4123 of 4123 files are ready').waitFor({ timeout: 3000 });
+    });
+  },
+  async 'download elsewhere button on search results, even while downloading'() {
+    await withPage(state({ task: { seq: 3, active: true, label: 'Downloading sodium.jar', done: 1, total: 9, error: null } }), async (page, posts) => {
+      const row = page.locator('#results li', { hasText: 'Iris Shaders' });
+      await row.getByRole('button', { name: 'Elsewhere…' }).click();
+      await page.getByText('4,123 files').waitFor({ timeout: 3000 });
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/elsewhere/content').body, { kind: 'mod', project_id: 'P1' });
+      await page.getByRole('button', { name: '← Back' }).first().click();
+      ELSEWHERE_MAKING = { active: false, error: 'No version of this mod for Minecraft 1.21.1 with Fabric' };
+      await row.getByRole('button', { name: 'Elsewhere…' }).click();
+      await page.getByText('No version of this mod').waitFor({ timeout: 3000 });
+      ELSEWHERE_MAKING = { active: false, error: null };
     });
   },
   async 'parallel downloads setting saves'() {

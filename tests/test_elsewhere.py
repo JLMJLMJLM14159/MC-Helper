@@ -103,7 +103,8 @@ class ElsewhereApiTests(unittest.TestCase):
         store.configure(self.g / "cache")
         packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g / "game", self.g / "config.json"
         elsewhere_api.PLAN_DIR, elsewhere_api.INBOX = self.g / "download-elsewhere", self.g / "inbox"
-        mods_api.RUN = lambda fn: fn()
+        mods_api.RUN = elsewhere_api.RUN = lambda fn: fn()
+        self.ea = elsewhere_api
         tasks.finish()
         self.mr = FakeModrinth()
         mods.SUBMIT = self.mr
@@ -115,8 +116,11 @@ class ElsewhereApiTests(unittest.TestCase):
         return self.server.API[(m, path)](q or {}, body or {})
 
     def test_modpack_round_trip_through_inbox(self):
+        self.tasks.start("Downloading something else", 1)  # a running install doesn't block making a list
         self.assertEqual(self.call("POST", "/api/elsewhere/modpack", {"project_id": "pk"})[0], 200)
-        self.assertIsNone(self.tasks.snapshot()["error"])
+        self.tasks.finish()
+        self.assertIsNone(self.ea.MAKING["error"])
+        self.assertFalse(self.ea.MAKING["active"])
         st = self.call("GET", "/api/elsewhere")[1]
         self.assertEqual((st["title"], st["count"], st["ready"]), ("Modpack Big Pack", 2, 0))
         self.assertIn('url = "https://cdn.modrinth.com/data/big.jar"', self.call("GET", "/api/elsewhere/list")[1]["text"])
@@ -149,7 +153,43 @@ class ElsewhereApiTests(unittest.TestCase):
                 return object()
         self.game.make_version = lambda pack, work_dir: FakeVersion()
         self.call("POST", "/api/elsewhere/play")
-        self.assertIsNone(self.tasks.snapshot()["error"])
+        self.assertIsNone(self.ea.MAKING["error"])
         st = self.call("GET", "/api/elsewhere")[1]
         self.assertEqual((st["title"], st["count"], st["size"]), ("Play Survival+", 2, 7))
         self.assertTrue(st["command"].startswith("curl.exe"))
+
+    def test_content_plan_lists_mod_and_dependencies(self):
+        import packs_api
+        p = self.packs.create_pack(self.g / "game", "Survival+", "1.21.1", "fabric", "0.16.9")
+        packs_api.select(p["folder"])
+        self.mr.add("dep", "Fabric API", "d1", "fabric-api.jar", b"DEP")
+        self.mr.add("iris", "Iris", "i1", "iris.jar", b"IRIS", deps=("dep",))
+        self.tasks.start("Downloading something else", 1)
+        self.assertEqual(self.call("POST", "/api/elsewhere/content", {"kind": "mod", "project_id": "iris"})[0], 200)
+        self.tasks.finish()
+        st = self.call("GET", "/api/elsewhere")[1]
+        self.assertIsNone(st["making"]["error"])
+        self.assertEqual((st["title"], st["count"]), ("Iris for Survival+", 2))
+        text = self.call("GET", "/api/elsewhere/list")[1]["text"]
+        self.assertIn("iris.jar", text)
+        self.assertIn("fabric-api.jar", text)
+        # give the files back, then a normal install uses them without the CDN
+        inbox = self.g / "inbox" / "files"
+        inbox.mkdir(parents=True)
+        for b in (b"IRIS", b"DEP"):
+            (inbox / sha1(b)).write_bytes(b)
+        self.call("POST", "/api/elsewhere/import")
+        self.mr.files.clear()
+        self.call("POST", "/api/install", {"kind": "mod", "project_id": "iris"})
+        self.assertIsNone(self.tasks.snapshot()["error"])
+        d = self.packs.pack_dir(self.g / "game", p["folder"])
+        self.assertEqual(sorted(x.name for x in (d / "mods").iterdir()), ["fabric-api.jar", "iris.jar"])
+
+    def test_content_plan_errors_are_reported(self):
+        import packs_api
+        p = self.packs.create_pack(self.g / "game", "Survival+", "1.21.1", "fabric", "0.16.9")
+        packs_api.select(p["folder"])
+        self.mr.add("old", "Old Mod", "o1", "old.jar", b"OLD", game_versions=("1.20.1",))
+        self.call("POST", "/api/elsewhere/content", {"kind": "mod", "project_id": "old"})
+        self.assertIn("No version", self.ea.MAKING["error"])
+        self.assertEqual(self.call("POST", "/api/elsewhere/content", {"kind": "bogus", "project_id": "x"})[0], 400)

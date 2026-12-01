@@ -76,8 +76,7 @@ function renderDetails() {
     if (dv.kind === 'modpack') contentAction('POST', '/api/install-modpack', { project_id: p.id });
     else contentAction('POST', '/api/install', { kind: dv.kind, project_id: p.id });
   });
-  const elsewhereBtn = dv.kind === 'modpack'
-    ? el('button', { onclick: () => openElsewhere('/api/elsewhere/modpack', { project_id: p.id }) }, 'Download elsewhere…') : null;
+  const elsewhereBtn = elsewhereFor(dv.kind, p.id);
   const links = [['Source', p.source_url], ['Issues', p.issues_url], ['Wiki', p.wiki_url], ['Discord', p.discord_url]]
     .filter(([, url]) => url).map(([label, url]) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label));
   const header = el('div', { class: 'row', style: 'align-items: flex-start; gap: 14px; margin: 10px 0;' },
@@ -503,13 +502,28 @@ async function openSkin() {
 }
 
 // ---------- download elsewhere ----------
+// Making a list runs on its own, so it works even while something else is downloading.
 async function openElsewhere(path, body) {
   const area = $('elsewhere-area');
-  area.replaceChildren(el('button', { onclick: closeOverlays }, '← Back'), el('h2', {}, 'Download elsewhere'),
-    el('p', { class: 'muted' }, 'Making the download list…'));
+  const head = () => [el('button', { onclick: closeOverlays }, '← Back'), el('h2', {}, 'Download elsewhere')];
+  area.replaceChildren(...head(), el('p', { class: 'muted' }, 'Making the download list…'));
   showOverlay('elsewhere-area');
-  if (path) await contentAction('POST', path, body || {});
-  else loadElsewhere();
+  if (path) {
+    try { await call('POST', path, body || {}); } catch (e) {
+      area.replaceChildren(...head(), el('p', { class: 'banner err' }, e.message));
+      return;
+    }
+  }
+  loadElsewhere();
+}
+
+// "Download elsewhere…" for one search result / details page.
+function elsewhereFor(k, projectId, label = 'Download elsewhere…') {
+  const b = el('button', { class: 'elsewhere-btn', title: 'Get a list of the files to download on another network' }, label);
+  b.addEventListener('click', () => (k === 'modpack'
+    ? openElsewhere('/api/elsewhere/modpack', { project_id: projectId })
+    : openElsewhere('/api/elsewhere/content', { kind: k, project_id: projectId })));
+  return b;
 }
 
 function saveText(name, text) {
@@ -523,8 +537,14 @@ async function loadElsewhere() {
   const area = $('elsewhere-area');
   let st;
   try { st = await call('GET', '/api/elsewhere'); } catch (e) { area.append(el('p', { class: 'banner err' }, e.message)); return; }
-  if (state.task && state.task.active) return;  // still making the list
   const head = [el('button', { onclick: closeOverlays }, '← Back'), el('h2', {}, 'Download elsewhere')];
+  const making = st.making || {};
+  if (making.active) {  // still making the list: check again shortly
+    area.replaceChildren(...head, el('p', { class: 'muted' }, 'Making the download list…'));
+    setTimeout(() => { if (!area.hidden) loadElsewhere(); }, 700);
+    return;
+  }
+  if (making.error) { area.replaceChildren(...head, el('p', { class: 'banner err' }, making.error)); return; }
   if (!st.exists) { area.replaceChildren(...head, el('p', { class: 'muted' }, 'No download list yet.')); return; }
   if (!st.count) {
     area.replaceChildren(...head, el('p', {}, `${st.title}: everything is already downloaded — nothing to fetch.`));

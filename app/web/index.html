@@ -94,6 +94,7 @@
   .clickable { cursor: pointer; }
   .clickable:hover { text-decoration: underline; }
   li.mod.off { opacity: .55; }
+  li.mod .elsewhere-btn { font-size: 12px; padding: 4px 8px; color: var(--muted); }
   li.section-head { font-weight: 600; padding: 10px 0 4px; border-top: 1px solid var(--line); margin-top: 6px; }
   li.section-head:first-child { border-top: 0; margin-top: 0; }
   .mp-toggle { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; }
@@ -761,7 +762,7 @@ async function search(p = 1) {
         toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world' }));
         list.append(el('li', { class: 'mod' }, icon(r.icon_url),
           el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), sub, extra),
-          el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld));
+          el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld, elsewhereFor(k, r.project_id, 'Elsewhere…')));
         continue;
       }
       const btn = el('button', {}, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
@@ -773,7 +774,7 @@ async function search(p = 1) {
       });
       list.append(el('li', { class: 'mod' }, icon(r.icon_url),
         el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), el('div', { class: 'sub' }, r.description)),
-        el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn));
+        el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn, elsewhereFor(k, r.project_id, 'Elsewhere…')));
     }
     $('results-note').textContent = res.hits.length ? `${res.total.toLocaleString()} results` : 'Nothing found.';
     renderPager(res.page, res.pages);
@@ -863,7 +864,6 @@ function renderTask() {
     $('task-done').textContent = t.stopped ? 'Stopped.' : '';
     $('task-done').hidden = !t.stopped;
     if (kind === 'modpack') loadPacks();  // a new pack was created and selected
-    if (!$('elsewhere-area').hidden) loadElsewhere();
     refreshContent();
   }
 }
