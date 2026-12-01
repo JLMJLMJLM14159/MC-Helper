@@ -1011,6 +1011,23 @@ const tests = {
       assert.strictEqual(await page.evaluate(() => localStorage.getItem('mch-3d')), '{"cape":false,"walk":true}', 'remembered');
     });
   },
+  async '3D skin: says so (and logs why) when Firefox has no 3D'() {
+    const fs = require('fs');
+    const data = (f) => 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'fixtures', f)).toString('base64');
+    await withPage(state(), async (page, posts) => {
+      await page.addInitScript(() => {
+        const real = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : real.call(this, t, ...a); };
+      });
+      await page.reload();
+      await page.route('**/api/skin', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ name: 'Steve', skin_url: data('skin.png'), variant: 'classic', capes: [] }) }));
+      await page.locator('#open-account').click();
+      await page.getByText("3D isn't available in this Firefox, so this is a flat picture (WebGL is switched off or blocked)").waitFor({ timeout: 8000 });
+      assert.ok(await page.locator('.viewer-holder canvas.skin-front').isVisible(), 'flat picture instead');
+      await page.waitForTimeout(200);
+      assert.ok(posts.some((p) => p.path === '/api/log/page' && p.body.text.includes('WebGL')), 'the reason goes to the Log tab');
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

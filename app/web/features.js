@@ -704,9 +704,16 @@ function viewerBox(sk) {
   toggles.hidden = hint.hidden = true;
   const box = el('div', { class: 'viewer-box' }, holder, toggles, hint,
     el('span', { class: 'muted', style: 'font-size: 13px;' }, sk.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms'));
+  const no3d = (why) => {
+    holder.after(el('p', { class: 'fit-note warn', style: 'max-width: 240px; text-align: center;' },
+      `3D isn't available in this Firefox, so this is a flat picture (${why}).`));
+  };
+  if (sk.skin_url && viewerBroken) no3d(viewerBroken);
   if (sk.skin_url && !viewerBroken) {
     loadSkinview().then(() => {
       if (!viewer3d) {
+        const test = document.createElement('canvas');
+        if (!(test.getContext('webgl2') || test.getContext('webgl'))) throw new Error('WebGL is switched off or blocked');
         viewer3d = new skinview3d.SkinViewer({ width: 220, height: 300 });
         viewer3d.autoRotate = false;  // still until you drag it
         viewer3d.zoom = 0.85;
@@ -716,7 +723,11 @@ function viewerBox(sk) {
       holder.replaceChildren(viewer3d.canvas);
       toggles.hidden = hint.hidden = false;
       apply3d();
-    }).catch(() => { viewerBroken = true; });  // no WebGL: keep the flat picture
+    }).catch((e) => {  // no WebGL: keep the flat picture, and say why
+      viewerBroken = (e && e.message) || 'unknown problem';
+      no3d(viewerBroken);
+      call('POST', '/api/log/page', { text: `3D skin preview unavailable: ${viewerBroken}` }).catch(() => {});
+    });
   }
   return box;
 }

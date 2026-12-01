@@ -75,6 +75,13 @@ def get_downloads(query, body):
     return 200, history.summary()
 
 
+@api("POST", "/api/log/page")
+def post_log_page(query, body):
+    """Problems the page itself runs into (e.g. no 3D), so they show in the Log tab."""
+    logbuf.add("helper", "Page: " + str(body.get("text", ""))[:500], "error")
+    return 200, {"ok": True}
+
+
 @api("POST", "/api/log/clear")
 def post_log_clear(query, body):
     logbuf.clear()
