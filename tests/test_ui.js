@@ -883,6 +883,20 @@ const tests = {
       await page.waitForEvent('load', { timeout: 6000 });  // reloads once MC Helper answers again
     });
   },
+  async 'installed list shows saved names and icons at once, then update checks'() {
+    SLOW_INSTALLED = 1500;
+    try {
+      await withPage(state(), async (page) => {
+        await page.route('**/api/installed?kind=mod&local=1', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [
+          { file: 'sodium-1.jar', title: 'Sodium', project_id: 'AANobbMI', version_number: '0.6.0', icon_url: 'https://cdn.modrinth.com/data/AANobbMI/icon.png', update: null, pending: false, checking: true, locked: false },
+        ] }) }));
+        const row = page.locator('#mods li', { hasText: 'Sodium' });
+        await row.getByText('Checking for updates…').waitFor({ timeout: 1200 });  // before Modrinth answers
+        assert.strictEqual(await row.locator('img').getAttribute('src'), '/icon?u=https%3A%2F%2Fcdn.modrinth.com%2Fdata%2FAANobbMI%2Ficon.png');
+        await row.getByText('⬆ Update available').waitFor({ timeout: 4000 });  // then the real check
+      });
+    } finally { SLOW_INSTALLED = 0; }
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

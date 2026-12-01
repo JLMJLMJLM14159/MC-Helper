@@ -152,7 +152,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (extra or {}):
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         if body:
             self.wfile.write(body)
@@ -238,6 +239,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, (APP_DIR / "web" / VENDOR_FILES[name]).read_bytes(), "application/javascript; charset=utf-8")
             else:
                 self._send(404, b"not found", "text/plain")
+            return
+        if path == "/icon":
+            # <img> requests can't carry X-MC-Helper: check the address and that it's our own page asking.
+            from urllib.parse import parse_qs
+            import iconcache
+            if self.headers.get("Host") not in self._allowed_hosts() or \
+                    self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                self._send(403, b"forbidden", "text/plain")
+                return
+            iconcache.serve(self, (parse_qs(parts.query).get("u") or [""])[0])
             return
         if not self._guard():
             return

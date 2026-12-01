@@ -370,8 +370,12 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+// Modrinth icons come from MC Helper's saved copies when it has them (see iconcache.py).
+function iconSrc(url) {
+  return url && url.startsWith('https://cdn.modrinth.com/') ? `/icon?u=${encodeURIComponent(url)}` : url;
+}
 function icon(url) {
-  return url ? el('img', { src: url, alt: '', loading: 'lazy' }) : el('div', { class: 'ph' });
+  return url ? el('img', { src: iconSrc(url), alt: '', loading: 'lazy' }) : el('div', { class: 'ph' });
 }
 
 // ---------- state ----------
@@ -685,7 +689,8 @@ async function loadMods() {
 }
 
 function installedRow(m, k) {
-  const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…') : m.update
+  const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…')
+    : m.checking && m.project_id ? el('span', { class: 'badge muted' }, 'Checking for updates…') : m.update
     ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
     : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
   const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));

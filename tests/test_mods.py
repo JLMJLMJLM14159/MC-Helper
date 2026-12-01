@@ -30,6 +30,8 @@ class FakeModrinth:
     """Stands in for RELAY.submit with a tiny in-memory Modrinth."""
 
     def __init__(self):
+        import infocache
+        infocache.clear()  # a new pretend Modrinth: forget answers from the last one
         self.files = {}         # cdn url -> bytes
         self.versions = {}      # project id -> [version, ...] newest first (for 1.21.1 fabric)
         self.titles = {}

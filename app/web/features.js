@@ -91,7 +91,7 @@ function renderDetails() {
   const links = [['Source', p.source_url], ['Issues', p.issues_url], ['Wiki', p.wiki_url], ['Discord', p.discord_url]]
     .filter(([, url]) => safeUrl(url)).map(([label, url]) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label));
   const header = el('div', { class: 'row', style: 'align-items: flex-start; gap: 14px; margin: 10px 0;' },
-    p.icon_url ? el('img', { src: p.icon_url, alt: '', style: 'width: 64px; height: 64px; border-radius: 10px;' }) : el('div', { class: 'ph', style: 'width: 64px; height: 64px; border-radius: 10px; background: var(--line);' }),
+    p.icon_url ? el('img', { src: iconSrc(p.icon_url), alt: '', style: 'width: 64px; height: 64px; border-radius: 10px;' }) : el('div', { class: 'ph', style: 'width: 64px; height: 64px; border-radius: 10px; background: var(--line);' }),
     el('div', { class: 'grow' },
       el('h2', { style: 'margin: 0;' }, p.title),
       el('div', { class: 'muted' }, p.description || ''),

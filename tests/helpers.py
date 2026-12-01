@@ -14,6 +14,10 @@ relay.install_into_portablemc()
 import tempfile  # noqa: E402
 import history  # noqa: E402
 history.configure(Path(tempfile.mkdtemp()) / "downloads.json")  # tests never touch the real log folder
+import infocache  # noqa: E402
+infocache.configure(Path(tempfile.mkdtemp()) / "mod-info.json")
+import iconcache  # noqa: E402
+iconcache.configure(Path(tempfile.mkdtemp()) / "icon-cache")
 
 
 class FakeWorker:

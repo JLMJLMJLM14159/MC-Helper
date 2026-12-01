@@ -121,6 +121,10 @@ MODS
   mods are on and off right now (e.g. "Performance", "Shaders"); pick a set
   from the menu to switch. Mods added later stay on.
 - Tabs show how many updates are waiting (e.g. "Mods 3").
+- Names, icons, versions and "from the modpack / added by you" show at once:
+  MC Helper remembers what Modrinth said about each file (game\mod-info.json)
+  and keeps icons in game\icon-cache. Only the update check asks Modrinth
+  each time ("Checking for updates..." until it's done).
 - Search has a category menu (Optimization, Adventure, 16x ...).
 - Warnings appear above the list when a mod needs one you don't have,
   needs one that's turned off, or doesn't work with another one.

@@ -66,6 +66,11 @@ def _api(method: str, path: str, params: Optional[dict] = None, body=None):
 
 
 def _sha1_file(path: Path) -> str:
+    import infocache
+    return infocache.file_sha1(path, _sha1_compute)
+
+
+def _sha1_compute(path: Path) -> str:
     h = hashlib.sha1()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -111,9 +116,31 @@ def _download(file: dict, mods_dir: Path) -> str:
 
 
 def _lookup(hashes: List[str]) -> dict:
+    """SHA-1 -> Modrinth version, remembered (infocache) so each file is only asked about once."""
+    import infocache
+    hashes = list(dict.fromkeys(h for h in hashes if h))
     if not hashes:
         return {}
-    return _api("POST", "/version_files", body={"hashes": hashes, "algorithm": "sha1"})
+    known, missing = infocache.versions(hashes)
+    if missing:
+        fresh = _api("POST", "/version_files", body={"hashes": missing, "algorithm": "sha1"})
+        infocache.put_versions(missing, fresh)
+        known.update({h: v for h, v in fresh.items() if h in missing})
+    return known
+
+
+def _projects(pids: List[str]) -> dict:
+    """project id -> {id, title, icon_url}, remembered for a week."""
+    import infocache
+    pids = sorted(set(pids))
+    if not pids:
+        return {}
+    known, missing = infocache.projects(pids)
+    if missing:
+        fresh = _api("GET", "/projects", {"ids": json.dumps(missing)})
+        infocache.put_projects(fresh)
+        known.update({p["id"]: p for p in fresh})
+    return known
 
 
 def _installed_project_ids(mods_dir: Path) -> Set[str]:
@@ -133,7 +160,7 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
         "hashes": hashes, "algorithm": "sha1",
         "loaders": [loader], "game_versions": [mc_version]})
     pids = sorted({v["project_id"] for v in current.values()})
-    projects = {p["id"]: p for p in _api("GET", "/projects", {"ids": json.dumps(pids)})} if pids else {}
+    projects = _projects(pids)
 
     out = []
     for h, name in found:
@@ -374,7 +401,7 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
         "hashes": sorted(by_hash), "algorithm": "sha1",
         "loaders": _kind_loaders(kind, loader), "game_versions": [mc_version]})
     pids = sorted({v["project_id"] for v in current.values()})
-    projects = {p["id"]: p for p in _api("GET", "/projects", {"ids": json.dumps(pids)})} if pids else {}
+    projects = _projects(pids)
     out = []
     for h, name, world in found:
         v = current.get(h)
@@ -393,7 +420,7 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
                                    "file_url": f["url"], "filename": f["filename"], "size": f.get("size"),
                                    "sha1": (f.get("hashes") or {}).get("sha1")}
         out.append(entry)
-    out.sort(key=lambda m: m["title"].lower())
+    out.sort(key=lambda m: (m.get("world") is not None, m["title"].lower()))
     return out
 
 
@@ -414,17 +441,32 @@ def _world_dir(pack_dir: Path, world: str) -> Path:
 
 
 def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> List[dict]:
-    """File names only, straight from disk (no Modrinth), shown while Modrinth is checked."""
+    """Straight from disk, no Modrinth: file names, plus the name, icon and version MC Helper
+    remembers for each file (infocache). Update checks come with the full list."""
+    import infocache
     _check_kind(kind)
     folder = pack_dir / ("mods" if kind == "mod" else _kind_folder(kind, loader))
     files = _jars(folder, include_disabled=True) if kind == "mod" else _files(folder, KIND_EXTS[kind])
-    out = [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
-            "icon_url": None, "update": None, "pending": True, "disabled": p.name.endswith(DISABLED)}
-           for p in sorted(files, key=lambda p: p.name.lower())]
+    found = [(p, None) for p in sorted(files, key=lambda p: p.name.lower())]
     if kind == "datapack":
-        out += [{"file": p.name, "sha1": None, "project_id": None, "title": p.name, "version_number": None,
-                 "icon_url": None, "update": None, "pending": True, "disabled": False, "world": w}
-                for p, w in _world_datapacks(pack_dir)]
+        found += _world_datapacks(pack_dir)
+    shas = [_sha1_file(p) for p, _w in found]
+    known, unknown = infocache.versions(shas)
+    projects, _ = infocache.projects({v["project_id"] for v in known.values()}, fresh_only=False)
+    out = []
+    for (p, world), h in zip(found, shas):
+        entry = {"file": p.name, "sha1": h, "project_id": None, "title": p.name, "version_number": None,
+                 "icon_url": None, "update": None, "pending": h in unknown, "checking": h not in unknown,
+                 "disabled": p.name.endswith(DISABLED)}
+        if world is not None:
+            entry["world"] = world
+        v = known.get(h)
+        if v:
+            proj = projects.get(v["project_id"], {})
+            entry.update(project_id=v["project_id"], title=proj.get("title") or p.name, version_id=v.get("id"),
+                         version_number=v.get("version_number"), icon_url=proj.get("icon_url"))
+        out.append(entry)
+    out.sort(key=lambda m: (m.get("world") is not None, m["title"].lower()))
     return out
 
 
