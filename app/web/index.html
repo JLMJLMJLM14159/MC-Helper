@@ -31,6 +31,19 @@
     .layout { grid-template-columns: minmax(0, 1fr); }
     #side { position: static; }
   }
+  /* Laptop and bigger: the page fits the window; each part scrolls on its own. */
+  @media (min-width: 900px) {
+    html, body { height: 100%; overflow: hidden; }
+    main.layout { height: 100vh; padding-top: 16px; padding-bottom: 16px; grid-template-rows: auto minmax(0, 1fr); }
+    #banners:not(:has(:not([hidden]))) { display: none; }
+    #side { position: static; height: 100%; overflow-y: auto; padding-right: 4px; }
+    #content { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+    #content > .tabs { flex: none; }
+    #content > :not(.tabs) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    #log-area:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }
+    #log-area > * { flex: none; }
+    #log { flex: 1 1 auto; height: auto; min-height: 120px; }
+  }
   #log { font: 12px/1.45 ui-monospace, Consolas, monospace; background: var(--bg); border: 1px solid var(--line);
          border-radius: 8px; padding: 8px; height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }
   #log .log-game { color: var(--muted); }
@@ -167,7 +180,7 @@
       <button id="play-elsewhere" class="link" title="Get a list of the game's files to download on another network">Download elsewhere…</button>
       <div id="status" class="muted"></div>
       <div id="bar" class="bar" hidden><div></div></div>
-      <div id="pct" class="muted" hidden></div>
+      <div id="pct" class="muted" hidden style="white-space: pre-line;"></div>
       <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
     </section>
     <section class="card" id="downloads-card">
@@ -337,7 +350,9 @@ function render() {
   if (p != null) {
     const frac = byBytes ? b.done / b.total : p;
     $('bar').firstElementChild.style.width = `${(Math.min(frac, 1) * 100).toFixed(2)}%`;
-    $('pct').textContent = byBytes ? fmtTransfer(b) : `${(p * 100).toFixed(1)}%`;
+    const f = state.files;
+    const count = f && f.total ? `\n${f.done.toLocaleString()} / ${f.total.toLocaleString()} files` : '';
+    $('pct').textContent = (byBytes ? fmtTransfer(b) : `${(p * 100).toFixed(1)}%`) + count;
   }
 }
 

@@ -640,6 +640,29 @@ const tests = {
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/settings').body, { parallel: 16 });
     });
   },
+  async 'play bar shows the file count'() {
+    await withPage(state({ busy: true, status: 'Downloading 4084 files through Firefox…', progress: 0.3,
+      files: { done: 1203, total: 4084 }, bytes: { done: 327576371, total: 1095216660, speed: 4404019 } }), async (page) => {
+      await page.getByText('1,203 / 4,084 files').waitFor({ timeout: 3000 });
+      await page.getByText('312.4 MB / 1.02 GB').waitFor({ timeout: 2000 });
+    });
+  },
+  async 'laptop window: page never scrolls, the tab scrolls inside'() {
+    const many = Array.from({ length: 20 }, (_, i) => ({ project_id: 'M' + i, title: 'Mod ' + i, description: 'd', downloads: 5, installed: false }));
+    await withPage(state(), async (page) => {
+      await page.route('**/api/browse**', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ hits: many, total: 20, page: 1, pages: 1 }) }));
+      await page.getByPlaceholder(/Search Modrinth/).press('Enter');
+      await page.getByText('Mod 19').waitFor({ timeout: 3000 });
+      const doc = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ih: window.innerHeight }));
+      assert.ok(doc.sh <= doc.ih, `page should not scroll (${doc.sh} > ${doc.ih})`);
+      const area = await page.locator('#browse-area').evaluate((e) => ({ sh: e.scrollHeight, ch: e.clientHeight, ov: getComputedStyle(e).overflowY }));
+      assert.ok(area.sh > area.ch && area.ov === 'auto', `tab content should scroll inside (${JSON.stringify(area)})`);
+      await page.getByRole('tab', { name: 'Log' }).click();
+      const doc2 = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight);
+      assert.ok(doc2, 'still no page scroll on the Log tab');
+      assert.ok(await page.locator('#play').isVisible(), 'Play stays on screen');
+    }, { width: 1366, height: 680 });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

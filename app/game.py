@@ -36,7 +36,7 @@ STATE: dict = {}
 
 def reset_state() -> None:
     STATE.clear()
-    STATE.update(busy=False, status="", progress=None, error=None, crash=None)
+    STATE.update(busy=False, status="", progress=None, error=None, crash=None, files=None)
 
 
 _crash_path = [None]
@@ -249,12 +249,13 @@ class _Progress(Watcher):
         elif isinstance(event, DownloadStartEvent):
             self.total = event.entries_count
             relay.GAME_METER.begin(event.size)
-            _set(status=f"Downloading {self.total} files through Firefox…", progress=0.0)
+            _set(status=f"Downloading {self.total} files through Firefox…", progress=0.0,
+                 files={"done": 0, "total": self.total})
         elif isinstance(event, DownloadProgressEvent):
             if self.total and event.done:
-                _set(progress=event.count / self.total)
+                _set(progress=event.count / self.total, files={"done": event.count, "total": self.total})
         elif isinstance(event, DownloadCompleteEvent):
-            _set(progress=None)
+            _set(progress=None, files=None)
 
 
 def make_version(pack: dict, work_dir: Path):

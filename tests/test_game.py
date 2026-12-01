@@ -361,3 +361,15 @@ class JvmArgsTests(unittest.TestCase):
         import packs
         with self.assertRaises(packs.PackError):
             packs.clean_settings({"jvm_args": '"-Dunclosed'})
+
+
+class FileCountTests(GameTestBase):
+    def test_download_progress_counts_files(self):
+        from portablemc.standard import DownloadStartEvent, DownloadProgressEvent, DownloadCompleteEvent
+        w = game._Progress("Fabric")
+        w.handle(DownloadStartEvent(16, 4084, 1_000_000_000))
+        self.assertEqual(game.STATE["files"], {"done": 0, "total": 4084})
+        w.handle(DownloadProgressEvent(0, 1203, None, 10, 0.0, True))
+        self.assertEqual(game.STATE["files"], {"done": 1203, "total": 4084})
+        w.handle(DownloadCompleteEvent())
+        self.assertIsNone(game.STATE["files"])
