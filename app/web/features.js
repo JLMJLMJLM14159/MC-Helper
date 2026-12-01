@@ -639,7 +639,86 @@ function drawAccountTab() {
   area.replaceChildren(el('button', { onclick: () => { closeOverlays(); selectTab(kind === 'modpack' ? 'mod' : kind); } }, '← Back'),
     el('h2', {}, 'Account'), head, accounts, el('h3', { style: 'margin-top: 18px;' }, 'Skin & cape'),
     el('p', { class: 'muted', style: 'font-size: 13px; margin: 0;' }, 'These change your account everywhere: every modpack, other launchers and servers.'),
-    subtabs, body);
+    el('div', { class: 'skin-layout' }, sk.error ? '' : viewerBox(sk), el('div', { class: 'grow', style: 'min-width: 240px;' }, subtabs, body)));
+}
+
+// ---------- 3D skin viewer (skinview3d, bundled; flat picture if 3D isn't available) ----------
+const view3d = { cape: true, walk: false, preview: undefined };
+try {
+  const saved = JSON.parse(localStorage.getItem('mch-3d') || '{}');
+  if (typeof saved.cape === 'boolean') view3d.cape = saved.cape;
+  if (typeof saved.walk === 'boolean') view3d.walk = saved.walk;
+} catch (_) { /* private window etc. */ }
+let viewer3d = null;
+let viewerBroken = false;
+let svLoading = null;
+
+function loadSkinview() {
+  if (window.skinview3d) return Promise.resolve();
+  if (!svLoading) {
+    svLoading = new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = '/vendor/skinview3d.bundle.js';
+      tag.onload = resolve;
+      tag.onerror = () => reject(new Error('3D viewer missing'));
+      document.head.append(tag);
+    });
+  }
+  return svLoading;
+}
+
+function wornCape(sk) {
+  const c = (sk.capes || []).find((x) => x.active);
+  return c ? c.url : null;
+}
+
+function apply3d() {
+  const sk = skinInfo || {};
+  if (!viewer3d || !sk.skin_url) return;
+  viewer3d.loadSkin(iconSrc(sk.skin_url), { model: sk.variant === 'slim' ? 'slim' : 'default' });
+  const cape = view3d.preview !== undefined ? view3d.preview : wornCape(sk);
+  viewer3d.loadCape(view3d.cape && cape ? iconSrc(cape) : null);
+  if (view3d.walk) {
+    if (!(viewer3d.animation instanceof skinview3d.WalkingAnimation)) viewer3d.animation = new skinview3d.WalkingAnimation();
+  } else {
+    viewer3d.animation = null;
+    if (viewer3d.playerObject && viewer3d.playerObject.resetJoints) viewer3d.playerObject.resetJoints();
+  }
+}
+
+function viewerBox(sk) {
+  const flat = sk.skin_url ? skinFront(iconSrc(sk.skin_url), sk.variant === 'slim', 6) : el('p', { class: 'muted' }, 'Default skin');
+  const holder = el('div', { class: 'viewer-holder' }, flat);
+  const toggle = (label, key) => {
+    const box = el('input', { type: 'checkbox' });
+    box.checked = view3d[key];
+    box.addEventListener('change', () => {
+      view3d[key] = box.checked;
+      try { localStorage.setItem('mch-3d', JSON.stringify({ cape: view3d.cape, walk: view3d.walk })); } catch (_) {}
+      apply3d();
+    });
+    return el('label', {}, box, ` ${label}`);
+  };
+  const toggles = el('div', { class: 'viewer-toggles' }, toggle('Show cape', 'cape'), toggle('Walk', 'walk'));
+  const hint = el('div', { class: 'muted', style: 'font-size: 12px;' }, 'Drag to turn · scroll to zoom');
+  toggles.hidden = hint.hidden = true;
+  const box = el('div', { class: 'viewer-box' }, holder, toggles, hint,
+    el('span', { class: 'muted', style: 'font-size: 13px;' }, sk.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms'));
+  if (sk.skin_url && !viewerBroken) {
+    loadSkinview().then(() => {
+      if (!viewer3d) {
+        viewer3d = new skinview3d.SkinViewer({ width: 220, height: 300 });
+        viewer3d.autoRotate = false;  // still until you drag it
+        viewer3d.zoom = 0.85;
+        viewer3d.playerWrapper.rotation.y = 0.55;  // a slight turn, so it looks 3D (and the cape shows)
+        window.mchViewer = viewer3d;
+      }
+      holder.replaceChildren(viewer3d.canvas);
+      toggles.hidden = hint.hidden = false;
+      apply3d();
+    }).catch(() => { viewerBroken = true; });  // no WebGL: keep the flat picture
+  }
+  return box;
 }
 
 function skinSection(sk) {
@@ -656,11 +735,8 @@ function skinSection(sk) {
       $('account-area').append(el('p', { class: 'muted' }, 'Skin changed. Rejoin worlds and servers to see it.'));
     } catch (e) { status.textContent = e.message; }
   });
-  const box = el('div', { class: 'row', style: 'align-items: flex-start; gap: 24px;' },
-    el('div', { style: 'display: grid; gap: 6px; justify-items: center;' },
-      sk.skin_url ? skinFront(iconSrc(sk.skin_url), sk.variant === 'slim', 6) : el('p', { class: 'muted' }, 'Default skin'),
-      el('span', { class: 'muted', style: 'font-size: 13px;' }, sk.variant === 'slim' ? 'Slim (Alex) arms' : 'Classic (Steve) arms')),
-    el('div', { class: 'grow', style: 'min-width: 220px;' }, el('h3', { style: 'margin-top: 0;' }, 'Upload a new skin'),
+  const box = el('div', {},
+    el('div', {}, el('h3', { style: 'margin-top: 0;' }, 'Upload a new skin'),
       el('p', { class: 'muted', style: 'font-size: 13px;' }, 'A 64×64 PNG skin file.'), file,
       el('div', { class: 'row', style: 'margin: 8px 0;' }, radio('skin-classic', 'classic', 'Classic arms'), radio('skin-slim', 'slim', 'Slim arms')),
       el('div', { class: 'row' }, upload, el('button', { onclick: async () => {
@@ -677,6 +753,7 @@ function capeSection(sk) {
   if (!capes.length) return el('p', { class: 'muted' }, 'This account has no capes. (Capes come from events, Minecon, Migrator and similar.)');
   const wearing = capes.find((c) => c.active);
   const choose = async (id) => {
+    view3d.preview = undefined;
     status.textContent = 'Changing your cape…';
     try { skinInfo = await call('POST', '/api/cape', { id }); drawAccountTab(); } catch (e) { status.textContent = e.message; }
   };
@@ -685,7 +762,8 @@ function capeSection(sk) {
     el('div', { class: 'cape-grid' },
       el('button', { class: 'cape-card', 'aria-pressed': String(!wearing), onclick: () => choose(null) },
         el('div', { class: 'cape-front cape-none' }, '∅'), el('span', {}, 'No cape')),
-      ...capes.map((c) => el('button', { class: 'cape-card', 'aria-pressed': String(!!c.active), title: c.alias, onclick: () => choose(c.id) },
+      ...capes.map((c) => el('button', { class: 'cape-card', 'aria-pressed': String(!!c.active), title: c.alias, onclick: () => choose(c.id),
+        onmouseenter: () => { view3d.preview = c.url; apply3d(); }, onmouseleave: () => { view3d.preview = undefined; apply3d(); } },
         c.url ? capeFront(c.url) : el('div', { class: 'cape-front' }), el('span', {}, c.alias)))),
     status);
 }

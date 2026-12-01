@@ -138,8 +138,10 @@ ACCOUNT, SKIN AND CAPE
 ----------------------
 The Account card (top left; click it) opens a screen showing who's signed in, the
 other accounts on this computer (switch / remove / add another), and:
-- Skin: a preview of your skin; upload a new 64x64 PNG (classic or slim arms)
-  or reset to the default.
+- A 3D preview of your skin: drag to turn it, scroll to zoom. "Show cape"
+  and "Walk" switch the cape and a walking animation on and off. Hover a cape
+  in the Cape tab to try it on. (If Firefox can't do 3D, a flat picture shows.)
+- Skin: upload a new 64x64 PNG (classic or slim arms) or reset to the default.
 - Cape: a preview of every cape your account owns; click one to wear it, or
   "No cape".
 Skins and capes change your account everywhere (every modpack, other
@@ -232,7 +234,8 @@ GOOD TO KNOW
 - Everything lives in this folder. Delete the folder to remove it all.
 - Uses PortableMC 4.4.1 (GPL-3.0, app\portablemc\LICENSE) for sign-in and launching.
 - The page uses marked (MIT) and DOMPurify (Apache-2.0/MPL-2.0) to show Modrinth
-  descriptions safely; licences in app\web\vendor.
+  descriptions safely, and skinview3d (MIT, with three.js, MIT) for the 3D skin;
+  licences in app\web\vendor.
   This copy is modified: changes in app\portablemc\forge.py are marked
   "mc-helper patch" (newer Forge/NeoForge installers; Mojang mappings
   downloaded through Firefox).

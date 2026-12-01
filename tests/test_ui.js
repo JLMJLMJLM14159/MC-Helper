@@ -990,6 +990,27 @@ const tests = {
         { project_id: 'P1', version_id: 'v1', title: 'Iris Shaders 1.8.0-beta' });
     });
   },
+  async '3D skin: still until dragged, cape and walk toggles'() {
+    const fs = require('fs');
+    const data = (f) => 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'fixtures', f)).toString('base64');
+    await withPage(state(), async (page) => {
+      await page.route('**/api/skin', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ name: 'Steve', skin_url: data('skin.png'), variant: 'slim',
+        capes: [{ id: 'c1', alias: 'Test', active: true, url: data('cape.png') }, { id: 'c2', alias: 'Other', active: false, url: data('cape.png') }] }) }));
+      await page.evaluate(() => { try { localStorage.removeItem('mch-3d'); } catch (_) {} });
+      await page.locator('#open-account').click();
+      await page.locator('.viewer-holder canvas').first().waitFor({ timeout: 8000 });
+      await page.waitForFunction(() => window.mchViewer && window.mchViewer.playerObject.skin.visible !== undefined, null, { timeout: 8000 });
+      const s0 = await page.evaluate(() => ({ auto: window.mchViewer.autoRotate, anim: !!window.mchViewer.animation,
+        slim: window.mchViewer.playerObject.skin.modelType, cape: window.mchViewer.playerObject.cape.visible }));
+      assert.deepStrictEqual(s0, { auto: false, anim: false, slim: 'slim', cape: true }, 'still, slim arms, worn cape shown');
+      await page.getByLabel('Show cape').uncheck();
+      await page.getByLabel('Walk').check();
+      const s1 = await page.evaluate(() => ({ anim: window.mchViewer.animation instanceof window.skinview3d.WalkingAnimation, cape: window.mchViewer.playerObject.cape.visible }));
+      assert.strictEqual(s1.cape, false);
+      assert.ok(s1.anim, 'walking');
+      assert.strictEqual(await page.evaluate(() => localStorage.getItem('mch-3d')), '{"cape":false,"walk":true}', 'remembered');
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

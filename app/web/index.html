@@ -157,6 +157,12 @@
   .acct-list li { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
   .subtabs { display: flex; gap: 6px; margin: 14px 0 10px; }
   .subtabs button[aria-selected="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .skin-layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; margin-top: 10px; }
+  .viewer-box { display: grid; gap: 6px; justify-items: center; }
+  .viewer-holder { width: 220px; min-height: 300px; display: grid; place-items: center; border-radius: 12px;
+    background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%); }
+  .viewer-holder canvas { cursor: grab; }
+  .viewer-toggles { display: flex; gap: 14px; font-size: 13px; }
   .cape-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
   .cape-card { display: grid; justify-items: center; gap: 6px; padding: 10px; border-radius: 12px; text-align: center; }
   .cape-card[aria-pressed="true"] { border: 2px solid var(--accent); }
