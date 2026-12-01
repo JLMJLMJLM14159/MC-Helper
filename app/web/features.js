@@ -15,6 +15,12 @@ function markdown(text) {
 }
 
 // Only open http(s) links from Modrinth data (never javascript:, data:, file: …).
+// Aikar's G1 flags, trimmed for playing (not servers): smoother garbage collection pauses.
+const PERFORMANCE_JVM = '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions '
+  + '-XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 '
+  + '-XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 '
+  + '-XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1';
+
 function safeUrl(url) {
   try { return ['http:', 'https:'].includes(new URL(String(url)).protocol); } catch (_) { return false; }
 }
@@ -374,6 +380,9 @@ async function renderPackTab() {
       field('ps-h', 'Window height', st.height, 'Minecraft default')),
     el('label', { style: 'display: grid; gap: 4px; font-size: 13px; color: var(--muted); margin-top: 8px;' }, 'Extra Java options',
       el('input', { id: 'ps-jvm', type: 'text', value: st.jvm_args || '', placeholder: 'e.g. -XX:+UseZGC' })),
+    el('div', { class: 'row', style: 'margin-top: 6px; font-size: 13px;' },
+      el('button', { onclick: () => { $('ps-jvm').value = PERFORMANCE_JVM; } }, 'Use performance options'),
+      el('span', { class: 'muted' }, 'Tuned garbage collection (Aikar\'s flags) — can smooth out stutter; won\'t speed up start-up. Click Save settings after.')),
     el('div', { class: 'row', style: 'margin-top: 8px;' }, el('button', { class: 'primary', onclick: saveSettings }, 'Save settings')));
 
   const notes = el('div', { class: 'pk-section' }, el('h3', {}, 'Notes'), el('textarea', { id: 'ps-notes' }),
@@ -588,11 +597,21 @@ async function loadElsewhere() {
 
 $('play-elsewhere').addEventListener('click', () => openElsewhere('/api/elsewhere/play'));
 
+function showSettings(st) {
+  $('parallel').value = st.parallel;
+  $('set-mojang-relay').checked = !!st.mojang_relay;
+  $('set-minimize').checked = !!st.minimize_on_launch;
+}
 async function loadParallel() {
-  try { $('parallel').value = (await call('GET', '/api/settings')).parallel; } catch (_) {}
+  try { showSettings(await call('GET', '/api/settings')); } catch (_) {}
+}
+for (const [id, key] of [['set-mojang-relay', 'mojang_relay'], ['set-minimize', 'minimize_on_launch']]) {
+  $(id).addEventListener('change', async () => {
+    try { showSettings(await call('POST', '/api/settings', { [key]: $(id).checked })); } catch (e) { showError(e.message); }
+  });
 }
 $('parallel-save').addEventListener('click', async () => {
-  try { $('parallel').value = (await call('POST', '/api/settings', { parallel: Number($('parallel').value) })).parallel; }
+  try { showSettings(await call('POST', '/api/settings', { parallel: Number($('parallel').value) })); }
   catch (e) { showError(e.message); }
 });
 

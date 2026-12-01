@@ -129,6 +129,8 @@
   #elsewhere-area li { margin: 10px 0; }
   .skin-img { image-rendering: pixelated; width: 256px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
   [hidden] { display: none !important; }
+  .switch-row { display: block; font-size: 13px; margin-top: 8px; }
+  .switch-row .muted { font-size: 12px; }
   body.locked #side > section:not(#signin):not(#access), body.locked #content, body.locked #error { display: none !important; }
   #access-request { font-family: monospace; user-select: all; background: var(--bg); padding: 6px 8px; border-radius: 6px; word-break: break-all; }
   #access-key { width: 100%; }
@@ -197,12 +199,15 @@
       <div id="crash-box" class="banner err" hidden style="text-align: left; margin: 10px 0 0;"></div>
     </section>
     <section class="card" id="downloads-card">
-      <h2 style="margin: 0 0 6px; font-size: 15px;">Download speed</h2>
+      <h2 style="margin: 0 0 6px; font-size: 15px;">Settings</h2>
       <div class="row" style="font-size: 13px;">
         <label class="muted">Parallel downloads <input id="parallel" type="number" min="1" max="32" style="width: 4.5em;"></label>
         <button id="parallel-save">Save</button>
       </div>
       <p class="muted" style="margin: 4px 0 0; font-size: 12px;">More at once can be faster if your VPN slows each connection.</p>
+      <label class="switch-row"><input type="checkbox" id="set-mojang-relay"> In-game Mojang through Firefox
+        <span class="muted">(skins, capes, joining servers)</span></label>
+      <label class="switch-row"><input type="checkbox" id="set-minimize"> Minimise Firefox when the game starts</label>
     </section>
   </aside>
   <section id="content" class="card">

@@ -295,6 +295,10 @@ def make_version(pack: dict, work_dir: Path):
     return loaders.make_version(pack, GAME_DIR, work_dir)
 
 
+VALIDATE_REUSE_SECONDS = 600  # a sign-in checked this recently is trusted again
+_validated_at: dict = {}
+
+
 def play() -> None:
     with _lock:
         if STATE["busy"]:
@@ -322,7 +326,9 @@ def _play() -> None:
             return
         _folder, pack, work_dir = sel
         _set(status="Checking sign-in…")
-        if not sess.validate():
+        if time.time() - _validated_at.get(email, 0) < VALIDATE_REUSE_SECONDS:
+            pass  # checked a few minutes ago: skip the trip through Firefox
+        elif not sess.validate():
             try:
                 sess.refresh()
                 db.save()
@@ -335,6 +341,7 @@ def _play() -> None:
             except AuthError:
                 _set(error="Sign-in expired — click Sign in again", status="")
                 return
+        _validated_at[email] = time.time()
         version = make_version(pack, work_dir)
         version.auth_session = sess
         settings = dict(packs_api.packs.DEFAULT_SETTINGS, **(pack.get("settings") or {}))
@@ -344,12 +351,23 @@ def _play() -> None:
         memory = settings.get("memory") or config.load_config(CONFIG_PATH).get("memory") or "4G"
         extra = split_jvm_args(settings.get("jvm_args") or "")
         # PortableMC puts the Java program first; options go right after it.
-        env.jvm_args[1:1] = [f"-Xmx{memory}"] + extra
+        relay_args = []
+        if config.load_config(CONFIG_PATH).get("mojang_relay", True):
+            import mcapi  # the game's own Mojang requests (servers, skins) go through Firefox too
+            relay_args = mcapi.jvm_args(config.PORT)
+            env.game_args = list(getattr(env, "game_args", [])) + mcapi.game_args(config.PORT)
+        env.jvm_args[1:1] = [f"-Xmx{memory}"] + extra + relay_args
         _set(status=f"Minecraft is running ({pack['name']})", progress=None)
         launch_seq = logbuf.add("helper", f"Launching Minecraft {pack['mc_version']} ({pack['loader']}) for {pack['name']}")
         if relay.RELAY.cancelled():
             _stopped()
             return
+        if config.load_config(CONFIG_PATH).get("minimize_on_launch"):
+            try:
+                import winutil
+                winutil.minimize_windows("MC Helper", "Firefox")
+            except Exception:  # noqa: BLE001  never stop the game for this
+                pass
         started = time.time()
         runner = LogRunner()
         CURRENT_RUNNER[0] = runner

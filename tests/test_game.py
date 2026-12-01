@@ -28,6 +28,7 @@ class GameTestBase(unittest.TestCase):
         packs_api.CONFIG_PATH = game.CONFIG_PATH
         game.reset_state()
         game.LOGIN.pending = None
+        game._validated_at.clear()
 
 
 class LoginTests(GameTestBase):
@@ -287,6 +288,7 @@ class PackSettingsPlayTests(GameTestBase):
             game_args = []
             def run(self, runner=None):
                 ran["args"] = list(self.jvm_args)
+                ran["game_args"] = list(self.game_args)
                 _t.sleep(1.1)
 
         class FakeVersion:
@@ -306,9 +308,44 @@ class PackSettingsPlayTests(GameTestBase):
         self.assertIsNone(game.STATE["error"])
         self.assertEqual(ran["args"][:4], ["/game/jvm/java-runtime-delta/bin/java", "-Xmx6G", "-XX:+UseZGC", "-Dfoo=1"])
         self.assertEqual(ran["resolution"], (1280, 720))
+        # the game's own Mojang requests (joining servers, skins) go through MC Helper
+        self.assertTrue(any(a.startswith("-Dminecraft.api.session.host=http://127.0.0.1:") for a in ran["args"]))
+        self.assertEqual(ran["args"][-1], "-Dx=1", "PortableMC's own options stay after ours")
+        self.assertEqual(ran["game_args"][-4:], ["--proxyHost", "127.0.0.1", "--proxyPort", str(config.PORT)])
         stats = packs._read(d)["stats"]
         self.assertGreaterEqual(stats["play_seconds"], 1)
         self.assertIsNotNone(stats["last_played"])
+
+
+class FastRelaunchTests(GameTestBase):
+    def test_sign_in_checked_once_for_quick_relaunches(self):
+        game.RELAY_CONNECTED = lambda: True
+        PlayTests._store_session(self, {})
+        calls = []
+
+        class FakeEnv:
+            jvm_args = ["java"]
+            game_args = []
+            def run(self, runner=None):
+                pass
+
+        class FakeVersion:
+            auth_session = None
+            resolution = None
+            def install(self, watcher=None):
+                return FakeEnv()
+        orig_v = MicrosoftAuthSession.validate
+        MicrosoftAuthSession.validate = lambda self: calls.append(1) or True
+        game.make_version = lambda pack, work_dir: FakeVersion()
+        try:
+            game.play()
+            game.play()
+            self.assertEqual(len(calls), 1, "second Play within 10 minutes skips the check")
+            game._validated_at[next(iter(game._validated_at))] -= game.VALIDATE_REUSE_SECONDS + 1
+            game.play()
+            self.assertEqual(len(calls), 2)
+        finally:
+            MicrosoftAuthSession.validate = orig_v
 
 
 class CrashPlayTests(GameTestBase):

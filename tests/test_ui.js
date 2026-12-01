@@ -685,6 +685,9 @@ const tests = {
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await page.waitForTimeout(200);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/settings').body, { parallel: 16 });
+      await page.getByLabel('Minimise Firefox when the game starts').check();
+      await page.waitForTimeout(200);
+      assert.ok(posts.some((p) => p.path === '/api/settings' && p.body.minimize_on_launch === true));
     });
   },
   async 'play bar shows the file count'() {
@@ -731,7 +734,7 @@ const tests = {
     await withPage(state({ task: { seq: 2, active: true, label: 'Installed Sodium', done: 1, total: 2, error: null } }), async (page, posts) => {
       await page.locator('.play #task').getByText('Installed Sodium (1 of 2)').waitFor({ timeout: 3000 });
       assert.strictEqual(await page.getByRole('heading', { name: 'Downloads' }).count(), 0, 'no second Downloads panel');
-      assert.ok(await page.getByRole('heading', { name: 'Download speed' }).isVisible());
+      assert.ok(await page.getByRole('heading', { name: 'Settings' }).isVisible());
       await page.getByRole('button', { name: '■ Stop' }).click();
       await page.waitForTimeout(200);
       assert.ok(posts.some((p) => p.path === '/api/stop'));

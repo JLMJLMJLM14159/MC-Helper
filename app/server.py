@@ -72,22 +72,33 @@ def post_log_clear(query, body):
     return 200, {"ok": True}
 
 
+SWITCHES = ("mojang_relay", "minimize_on_launch")  # on/off settings kept in config.json
+
+
+def _settings() -> dict:
+    cfg = config.load_config()
+    return dict({"parallel": relay.parallel()}, **{k: bool(cfg.get(k)) for k in SWITCHES})
+
+
 @api("GET", "/api/settings")
 def get_settings(query, body):
-    return 200, {"parallel": relay.parallel()}
+    return 200, _settings()
 
 
 @api("POST", "/api/settings")
 def post_settings(query, body):
     try:
+        cfg = config.load_config()
         if "parallel" in body:
             relay.set_parallel(body["parallel"])
-            cfg = config.load_config()
             cfg["parallel"] = relay.parallel()
-            config.save_config(cfg)
+        for k in SWITCHES:
+            if k in body:
+                cfg[k] = bool(body[k])
+        config.save_config(cfg)
     except ValueError as e:
         return 400, {"error": str(e)}
-    return 200, {"parallel": relay.parallel()}
+    return 200, _settings()
 
 
 _was_connected = [None]
@@ -152,7 +163,52 @@ class Handler(BaseHTTPRequestHandler):
         # Never approve CORS preflights: foreign pages can't send X-MC-Helper.
         self._send(403, b"", None)
 
+    # -- the game's Mojang requests (see mcapi.py) -----------------------
+    def _as_proxy(self, method: str) -> bool:
+        """Requests the game sends to us as its proxy. True if handled here."""
+        if not self.path.startswith("http://"):
+            return False
+        import mcapi
+        target = urlsplit(self.path)
+        if target.hostname in ("127.0.0.1", "localhost") and (target.port or 80) == self.server.server_address[1]:
+            self.path = target.path + (f"?{target.query}" if target.query else "")
+            return False  # one of our own addresses: handle normally
+        try:
+            body = self._body()
+        except ValueError:
+            self._send(413)
+            return True
+        mcapi.handle_proxy(self, method, self.path, body)
+        return True
+
+    def _mcapi(self, method: str) -> bool:
+        parts = urlsplit(self.path)
+        if not parts.path.startswith("/mcapi/"):
+            return False
+        import mcapi
+        try:
+            body = self._body() if method != "GET" else b""
+        except ValueError:
+            self._send(413)
+            return True
+        mcapi.handle_api(self, method, parts.path, parts.query, body)
+        return True
+
+    def do_CONNECT(self):
+        import mcapi
+        mcapi.handle_connect(self)
+
+    def do_PUT(self):
+        if not (self._as_proxy("PUT") or self._mcapi("PUT")):
+            self._send(405)
+
+    def do_DELETE(self):
+        if not (self._as_proxy("DELETE") or self._mcapi("DELETE")):
+            self._send(405)
+
     def do_GET(self):
+        if self._as_proxy("GET") or self._mcapi("GET"):
+            return
         parts = urlsplit(self.path)
         path = parts.path
         if path in ("", "/"):
@@ -208,6 +264,8 @@ class Handler(BaseHTTPRequestHandler):
         self._api("GET", path, parts.query)
 
     def do_POST(self):
+        if self._as_proxy("POST") or self._mcapi("POST"):
+            return
         parts = urlsplit(self.path)
         path = parts.path
         if not self._guard():

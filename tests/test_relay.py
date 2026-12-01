@@ -42,6 +42,19 @@ class SubmitTests(unittest.TestCase):
 
 class PatchedHttpRequestTests(unittest.TestCase):
 
+    def test_version_list_reused_for_a_few_minutes(self):
+        url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+        relay._SHORT_CACHE.clear()
+        with FakeWorker({url: (200, b'{"versions": []}')}) as w:
+            pmc_http.http_request("GET", url)
+            pmc_http.http_request("GET", url)
+        self.assertEqual(len(w.seen), 1, "second Play reuses the list")
+        relay._SHORT_CACHE[url] = (0, relay._SHORT_CACHE[url][1])  # pretend it's old
+        with FakeWorker({url: (200, b'{"versions": []}')}) as w:
+            pmc_http.http_request("GET", url)
+        self.assertEqual(len(w.seen), 1)
+        relay._SHORT_CACHE.clear()
+
     def test_json_response(self):
         with FakeWorker({"https://x.test/j": (200, b'{"a": 1}')}):
             res = pmc_http.http_request("GET", "https://x.test/j", accept="application/json")

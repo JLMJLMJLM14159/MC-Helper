@@ -271,10 +271,16 @@ def _make_http_request():
             headers["Accept"] = accept
         if content_type is not None:
             headers["Content-Type"] = content_type
-        try:
-            status, res_headers, body = RELAY.submit(method, url, headers, data)
-        except RelayError as error:
-            raise pmc_http.HttpError(pmc_http.HttpResponse(None), method, url, URLError(str(error)))
+        cached = _SHORT_CACHE.get(url) if method == "GET" and url in SHORT_CACHE_URLS else None
+        if cached and time.time() - cached[0] < SHORT_CACHE_SECONDS:
+            status, res_headers, body = cached[1]  # asked moments ago: skip a trip through Firefox
+        else:
+            try:
+                status, res_headers, body = RELAY.submit(method, url, headers, data)
+            except RelayError as error:
+                raise pmc_http.HttpError(pmc_http.HttpResponse(None), method, url, URLError(str(error)))
+            if method == "GET" and url in SHORT_CACHE_URLS and status == 200:
+                _SHORT_CACHE[url] = (time.time(), (status, res_headers, body))
         res = pmc_http.HttpResponse(None)
         res.status, res.headers, res.data = status, res_headers, body
         if not 200 <= status < 300:
@@ -282,6 +288,12 @@ def _make_http_request():
         return res
 
     return http_request
+
+
+# Lists that change rarely: reuse an answer for a few minutes so clicking Play again is quicker.
+SHORT_CACHE_URLS = {"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"}
+SHORT_CACHE_SECONDS = 600
+_SHORT_CACHE: dict = {}
 
 
 def download_timeout(size: Optional[int]) -> float:

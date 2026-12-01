@@ -9,7 +9,7 @@ ROOT = APP_DIR.parent
 GAME_DIR = ROOT / "game"
 CONFIG_FILE = ROOT / "config.json"
 
-DEFAULTS = {"memory": "4G", "email": None, "pack": None}
+DEFAULTS = {"memory": "4G", "email": None, "pack": None, "mojang_relay": True, "minimize_on_launch": False}
 
 
 def load_config(path: Optional[Path] = None) -> dict:

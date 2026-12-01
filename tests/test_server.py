@@ -116,7 +116,7 @@ class ConfigTests(unittest.TestCase):
         from pathlib import Path
         import config
         p = Path(tempfile.mkdtemp()) / "config.json"
-        self.assertEqual(config.load_config(p), {"memory": "4G", "email": None, "pack": None})
+        self.assertEqual(config.load_config(p), {"memory": "4G", "email": None, "pack": None, "mojang_relay": True, "minimize_on_launch": False})
         config.save_config({"memory": "6G", "email": "a@b.c"}, p)
         self.assertEqual(config.load_config(p)["memory"], "6G")
 
@@ -180,3 +180,14 @@ class BatchRouteTests(ServerTests):
         self.assertEqual((status, server.API[("GET", "/api/settings")]({}, {})[1]["parallel"]), (200, 16))
         self.assertEqual(server.API[("POST", "/api/settings")]({}, {"parallel": 99})[0], 400)
         server.API[("POST", "/api/settings")]({}, {"parallel": relay.DEFAULT_PARALLEL})
+
+    def test_switch_settings(self):
+        import server, config, tempfile
+        from pathlib import Path
+        from unittest import mock
+        with mock.patch.object(config, "CONFIG_FILE", Path(tempfile.mkdtemp()) / "config.json"):
+            st = server.API[("GET", "/api/settings")]({}, {})[1]
+            self.assertEqual((st["mojang_relay"], st["minimize_on_launch"]), (True, False))  # defaults
+            st = server.API[("POST", "/api/settings")]({}, {"mojang_relay": False, "minimize_on_launch": True})[1]
+            self.assertEqual((st["mojang_relay"], st["minimize_on_launch"]), (False, True))
+            self.assertFalse(config.load_config()["mojang_relay"])

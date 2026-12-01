@@ -38,6 +38,13 @@ const ALLOWED_HOSTS = [
   'release-assets.githubusercontent.com',
   'raw.githubusercontent.com',
   'gitlab.com',
+  // The game's own Mojang requests: joining servers, skins and capes.
+  'sessionserver.mojang.com',
+  'textures.minecraft.net',
+  // CurseForge modpack imports (www.curseforge.com redirects to its file servers).
+  'www.curseforge.com',
+  'mediafilez.forgecdn.net',
+  'edge.forgecdn.net',
 ];
 
 // Headers fetch() won't let us set (or that we shouldn't forward).
@@ -110,6 +117,7 @@ async function handle(job) {
     const body = await readWithProgress(res, job.id);
     const resHeaders = {};
     res.headers.forEach((v, k) => { resHeaders[k] = v; });
+    resHeaders['x-final-url'] = res.url;  // where redirects ended up (e.g. a CurseForge file name)
     await report('/relay/result/' + job.id, body, {
       'X-Relay-Status': String(res.status),
       'X-Relay-Headers': JSON.stringify(resHeaders),
