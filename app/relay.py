@@ -191,10 +191,32 @@ class Relay:
 
     def _direct(self, method: str, url: str, headers: dict, body: Optional[bytes],
                 timeout: float, meter: Optional["Meter"]) -> Tuple[int, dict, bytes]:
-        """Make the request from this program, straight out (as a normal launcher would)."""
+        """Make the request from this program, straight out (as a normal launcher would).
+
+        The network part runs on a helper thread so a Stop answers at once, even while a
+        slow connection is stuck in the middle of a read."""
+        my_lane = current_lane()
+        done = threading.Event()
+        box: dict = {}
+
+        def fetch():
+            try:
+                box["result"] = self._direct_fetch(method, url, headers, body, timeout, meter, my_lane)
+            except BaseException as e:  # noqa: BLE001 — handed back to the waiting thread
+                box["error"] = e
+            finally:
+                done.set()
+        threading.Thread(target=fetch, daemon=True).start()
+        while not done.wait(0.25):
+            if my_lane in self._cancelled:
+                raise RelayError("Stopped")  # the helper notices too and drops the connection
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
+
+    def _direct_fetch(self, method, url, headers, body, timeout, meter, my_lane):
         import urllib.error
         import urllib.request
-        my_lane = current_lane()
         job_id = uuid.uuid4().hex
         h = {k: v for k, v in (headers or {}).items() if k.lower() not in ("host", "content-length", "connection")}
         h.setdefault("User-Agent", DIRECT_AGENT)
@@ -209,7 +231,9 @@ class Relay:
                 while True:
                     if my_lane in self._cancelled:
                         raise RelayError("Stopped")
-                    chunk = res.read(256 * 1024)
+                    # read1: whatever has arrived (up to 256 KB), so a slow line still
+                    # checks for Stop and shows progress often
+                    chunk = res.read1(256 * 1024) if hasattr(res, "read1") else res.read(256 * 1024)
                     if not chunk:
                         break
                     chunks.append(chunk)

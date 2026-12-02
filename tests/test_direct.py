@@ -1,4 +1,5 @@
 import http.server
+import time
 import threading
 import unittest
 
@@ -14,6 +15,18 @@ class _Site(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/file.jar")
             self.end_headers()
+            return
+        if self.path == "/slow.jar":  # a very slow line: a few bytes now and then
+            self.send_response(200)
+            self.send_header("Content-Length", "10000000")
+            self.end_headers()
+            try:
+                for _ in range(200):
+                    self.wfile.write(b"x" * 20)
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
             return
         if self.path == "/file.jar":
             body = b"J" * 600_000
@@ -72,6 +85,25 @@ class DirectTests(unittest.TestCase):
         with relay.lane("content"), self.assertRaisesRegex(relay.RelayError, "Stopped"):
             self.r.submit("GET", self.base + "/file.jar", {}, None)
         self.assertEqual(self.r.submit("GET", self.base + "/file.jar", {}, None)[0], 200, "other lanes unaffected")
+
+    def test_stop_answers_at_once_on_a_very_slow_line(self):
+        meter = relay.Meter()
+        out = {}
+
+        def fetch():
+            with relay.lane("content"):
+                try:
+                    self.r.submit("GET", self.base + "/slow.jar", {}, None, meter=meter)
+                except relay.RelayError as e:
+                    out["error"] = str(e)
+        t = threading.Thread(target=fetch)
+        t.start()
+        time.sleep(0.6)
+        self.assertGreater(meter.snapshot()["done"], 0, "bytes trickling in still show as progress")
+        self.r.cancel("content")
+        t.join(2)
+        self.assertFalse(t.is_alive(), "Stop doesn't wait for a big chunk to fill up")
+        self.assertEqual(out.get("error"), "Stopped")
 
     def test_setting_switches_it(self):
         import config

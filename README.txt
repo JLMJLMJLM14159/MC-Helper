@@ -166,7 +166,8 @@ SLOW DOWNLOADS
   and stays in the queue until it has completely finished. Stop pauses it (it
   stays first; Resume carries on). Stop also tells Firefox to drop the files
   it was downloading, so the internet is free straight away; the button says
-  "Stopping..." for the moment the current step needs to wind down. A job that
+  "Stopping..." for the moment the current step needs to wind down (also with
+  Direct connection on a very slow line). A job that
   managed to finish anyway counts as done, not paused. "Do now" moves another one in front: the
   running one pauses, keeps what it already downloaded (shown as a small bar),
   and carries on afterwards. You can also move jobs up/down or remove them.
