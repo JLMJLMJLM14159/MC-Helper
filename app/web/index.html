@@ -438,7 +438,8 @@ function showError(msg) { pageError = msg; render(); }
 let modsLoadedFor = null;   // pack folder whose mods are on screen
 let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
-let wasLocked = false;      // reload once a key unlocks the page
+let wasLocked = false;
+let lastAcctSig = null;  // the account screen refreshes when this changes      // reload once a key unlocks the page
 let lastActiveSeq = null;   // hide the last "done / waiting" note once a new download starts
 let packList = [];
 let selectedFolder = null;
@@ -512,6 +513,11 @@ function render() {
 
   }
   $('account-card').hidden = !state.account;
+  const acctSig = `${state.account ? state.account.email : ''}|${!!state.signing_in}`;
+  if (acctSig !== lastAcctSig) {
+    lastAcctSig = acctSig;
+    if (!$('account-area').hidden && typeof renderAccountTab === 'function') { knownAccounts = []; renderAccountTab(); }
+  }
   if (state.account) {
     $('account-name').textContent = state.account.username;
     $('account-email').textContent = state.account.email || '';
@@ -703,17 +709,23 @@ async function useAccount(a) {
 $('new-email-btn').addEventListener('click', () => { typingNewEmail = true; $('email').value = ''; drawAccounts(); $('email').focus(); });
 $('signin-close').addEventListener('click', () => { showSignin = false; typingNewEmail = false; $('account-note').hidden = true; render(); });
 
-$('signin-btn').addEventListener('click', async () => {
-  const email = $('email').value.trim();
+// Open Microsoft's sign-in page for this email. Call it straight from a click (browsers
+// only allow new tabs then). Returns null, or the error message.
+async function signInWith(email) {
   const tab = window.open('about:blank', '_blank');  // open now, while the click still counts
   try {
     const { auth_url } = await call('POST', '/api/login', { email });
     if (tab) tab.location.href = auth_url; else window.open(auth_url, '_blank');
     poll();
+    return null;
   } catch (e) {
     if (tab) tab.close();
-    showError(e.message);
+    return e.message;
   }
+}
+$('signin-btn').addEventListener('click', async () => {
+  const err = await signInWith($('email').value.trim());
+  if (err) showError(err);
 });
 $('paste-btn').addEventListener('click', async () => {
   await call('POST', '/api/login/complete', { pasted: $('paste-input').value });

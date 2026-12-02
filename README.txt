@@ -140,7 +140,8 @@ MODS
 ACCOUNT, SKIN AND CAPE
 ----------------------
 The Account card (top left; click it) opens a screen showing who's signed in, the
-other accounts on this computer (switch / remove / add another), and:
+other accounts on this computer (switch / sign in again / remove / add
+another, all right there), and:
 - A 3D preview of your skin: drag to turn it, scroll to zoom. "Show cape"
   and "Walk" switch the cape and a walking animation on and off. Hover a cape
   in the Cape tab to try it on. If WebGL is switched off in Firefox (common on

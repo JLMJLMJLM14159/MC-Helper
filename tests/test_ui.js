@@ -976,21 +976,28 @@ const tests = {
       });
     } finally { SLOW_INSTALLED = 0; }
   },
-  async 'switch account: saved accounts, expired one asks Microsoft, or a new email'() {
-    await withPage(state({ account: { username: 'Steve', email: 'steve@example.com' } }), async (page, posts) => {
+  async 'accounts all on the account screen: switch, sign in again, add another'() {
+    await withPage(state({ account: { username: 'Steve', email: 'steve@example.com' } }), async (page, posts, setState) => {
       await page.locator('#open-account').click();
       const alex = page.locator('.acct-list li', { hasText: 'Alex' });
+      const steve = page.locator('.acct-list li', { hasText: 'Steve' });
+      await steve.getByRole('button', { name: 'Sign in again' }).waitFor({ timeout: 3000 });
       await alex.getByRole('button', { name: 'Switch to this' }).click();
-      await page.getByText("Alex's sign-in has expired").waitFor({ timeout: 3000 });
-      assert.strictEqual(await page.locator('#email').inputValue(), 'alex@example.com', 'email filled in');
-      assert.ok(await page.locator('#email').isVisible());
-      await page.locator('#signin').getByRole('button', { name: 'Cancel' }).click();
-      await page.getByRole('button', { name: '+ Add another account' }).click();
-      assert.strictEqual(await page.locator('#email').inputValue(), '');
-      assert.ok(await page.locator('#email').isVisible());
-      await page.getByRole('button', { name: /Use Steve again/ }).click();
+      await page.getByText(`Alex's sign-in has expired — click "Sign in again" next to it.`).waitFor({ timeout: 3000 });
+      await page.locator('.acct-list li', { hasText: 'Alex' }).getByRole('button', { name: 'Sign in again' }).click();
       await page.waitForTimeout(300);
-      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/accounts/use').at(-1).body, { email: 'steve@example.com' });
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/login').at(-1).body, { email: 'alex@example.com' });
+      assert.ok((await page.evaluate(() => window.__opened)).some((u) => String(u).startsWith('https://login.live.com/')), "Microsoft's page opens");
+      await page.getByText('Finish signing in in the Microsoft tab that opened (alex@example.com).').waitFor({ timeout: 2000 });
+      setState(state({ account: { username: 'Steve', email: 'steve@example.com' }, signing_in: true }));
+      await page.locator('#account-area').getByPlaceholder('Paste the address here').waitFor({ timeout: 3000 });
+      setState(state({ account: { username: 'Steve', email: 'steve@example.com' } }));
+      await page.getByRole('button', { name: '+ Add another account' }).click();
+      await page.locator('#acct-email').fill('new@example.com');
+      await page.locator('#account-area').getByRole('button', { name: 'Sign in', exact: true }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/login').at(-1).body, { email: 'new@example.com' });
+      assert.ok(await page.locator('#signin').isHidden(), 'the left sign-in card never opens');
     });
   },
   async 'modpack versions can be installed one by one'() {

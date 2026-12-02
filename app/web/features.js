@@ -619,18 +619,7 @@ function drawAccountTab() {
   const head = el('div', { class: 'acct-head' }, face,
     el('div', {}, el('div', {}, el('b', { style: 'font-size: 18px;' }, a.username || '')),
       el('div', { class: 'muted', style: 'font-size: 13px;' }, `${a.email || ''} · Minecraft: Java Edition`)));
-  const accounts = el('div', {}, el('h3', {}, 'Accounts on this computer'),
-    el('ul', { class: 'acct-list' },
-      el('li', {}, el('div', { class: 'grow' }, el('b', {}, a.username), el('div', { class: 'sub' }, `${a.email || ''} · signed in now`))),
-      ...others.map((x) => el('li', {}, el('div', { class: 'grow' }, el('b', {}, x.username), el('div', { class: 'sub' }, x.email)),
-        el('button', { onclick: async () => { await useAccount(x); knownAccounts = []; faceFor = null; await poll(); renderAccountTab(); } }, 'Switch to this'),
-        el('button', { onclick: async () => {
-          if (!confirm(`Forget ${x.username} (${x.email}) on this computer?`)) return;
-          try { knownAccounts = (await call('POST', '/api/accounts/forget', { email: x.email })).accounts; } catch (e) { showError(e.message); }
-          drawAccountTab();
-        } }, 'Remove')))),
-    el('button', { class: 'pill', onclick: () => { showSignin = true; typingNewEmail = true; $('email').value = ''; render(); drawAccounts(); $('email').focus(); } },
-      '+ Add another account'));
+  const accounts = accountsSection(a, others);
   const subtabs = el('div', { class: 'subtabs', role: 'tablist' }, ...[['skin', 'Skin'], ['cape', `Cape${(sk.capes || []).length ? ` (${sk.capes.length})` : ''}`]].map(([key, label]) =>
     el('button', { role: 'tab', 'aria-selected': String(accountSub === key), onclick: () => { accountSub = key; drawAccountTab(); } }, label)));
   const body = sk.error ? el('p', { class: 'banner err' }, sk.error) : accountSub === 'cape' ? capeSection(sk) : skinSection(sk);
@@ -640,6 +629,73 @@ function drawAccountTab() {
     el('h2', {}, 'Account'), head, accounts, el('h3', { style: 'margin-top: 18px;' }, 'Skin & cape'),
     el('p', { class: 'muted', style: 'font-size: 13px; margin: 0;' }, 'These change your account everywhere: every modpack, other launchers and servers.'),
     el('div', { class: 'skin-layout' }, sk.error ? '' : viewerBox(sk), el('div', { class: 'grow', style: 'min-width: 240px;' }, subtabs, body)));
+}
+
+// ---------- accounts, all on the account screen ----------
+let acctNote = '';
+let addingAccount = false;
+
+async function reSignIn(email) {
+  addingAccount = false;
+  acctNote = `Finish signing in in the Microsoft tab that opened (${email}).`;
+  const err = await signInWith(email);  // (still inside the click, so the tab may open)
+  if (err) acctNote = err;
+  drawAccountTab();
+}
+
+function accountsSection(a, others) {
+  const row = (x, current) => el('li', {},
+    el('div', { class: 'grow' }, el('b', {}, x.username), el('div', { class: 'sub' }, `${x.email || ''}${current ? ' · signed in now' : ''}`)),
+    current ? null : el('button', { onclick: () => switchAccount(x) }, 'Switch to this'),
+    el('button', { title: `Open Microsoft's sign-in page for ${x.email}`, onclick: () => reSignIn(x.email) }, 'Sign in again'),
+    current ? null : el('button', { onclick: async () => {
+      if (!confirm(`Forget ${x.username} (${x.email}) on this computer?`)) return;
+      try { knownAccounts = (await call('POST', '/api/accounts/forget', { email: x.email })).accounts; } catch (e) { acctNote = e.message; }
+      drawAccountTab();
+    } }, 'Remove'));
+  let add;
+  if (addingAccount) {
+    const input = el('input', { id: 'acct-email', type: 'email', placeholder: 'Microsoft account email', autocomplete: 'email' });
+    const go = el('button', { class: 'primary' }, 'Sign in');
+    go.addEventListener('click', () => {
+      const email = input.value.trim();
+      if (!email) { input.focus(); return; }
+      reSignIn(email);
+    });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+    add = el('div', { class: 'row', style: 'max-width: 560px;' }, input, go,
+      el('button', { onclick: () => { addingAccount = false; drawAccountTab(); } }, 'Cancel'));
+    setTimeout(() => input.focus());
+  } else {
+    add = el('button', { class: 'pill', onclick: () => { addingAccount = true; acctNote = ''; drawAccountTab(); } }, '+ Add another account');
+  }
+  let paste = null;
+  if (state.signing_in) {  // Microsoft's page can't always report back by itself
+    const box = el('input', { type: 'text', placeholder: 'Paste the address here' });
+    paste = el('div', { class: 'banner', style: 'max-width: 560px;' },
+      el('p', { style: 'margin: 0 0 6px; font-size: 13px;' }, "If this doesn't update by itself after you sign in, copy the full address of the page you end up on and paste it here:"),
+      el('div', { class: 'row' }, box, el('button', { onclick: async () => {
+        try { await call('POST', '/api/login/complete', { pasted: box.value }); } catch (e) { acctNote = e.message; }
+        poll();
+      } }, 'Done')));
+  }
+  return el('div', {}, el('h3', {}, 'Accounts on this computer'),
+    el('ul', { class: 'acct-list' }, row(a, true), ...others.map((x) => row(x, false))),
+    acctNote ? el('p', { class: 'muted', id: 'acct-note', style: 'font-size: 13px;' }, acctNote) : null,
+    paste, add);
+}
+
+async function switchAccount(x) {
+  acctNote = `Checking ${x.username}'s sign-in through Firefox…`;
+  drawAccountTab();
+  try {
+    const r = await call('POST', '/api/accounts/use', { email: x.email });
+    acctNote = r.ok ? '' : `${x.username}'s sign-in has expired — click "Sign in again" next to it.`;
+  } catch (e) { acctNote = e.message; }
+  knownAccounts = [];
+  faceFor = null;
+  await poll();
+  renderAccountTab();
 }
 
 // ---------- 3D skin viewer (skinview3d, bundled; flat picture if 3D isn't available) ----------
