@@ -905,7 +905,7 @@ def post_task_dismiss(query, body):
 
 def _queue_state() -> dict:
     with _qlock:
-        waiting = len(QUEUE) - (1 if _running[0] is not None else 0)
+        waiting = sum(1 for q in QUEUE if q is not _running[0])  # a removed job can still be winding down
         return {"count": waiting, "paused": PAUSE["reason"], "failed": len(FAILED), "running": _running[0] is not None,
                 "stopping": bool(_running[0] is not None and _running[0].get("stopping"))}
 

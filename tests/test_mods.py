@@ -375,6 +375,19 @@ class LiveQueueTests(unittest.TestCase):
         self.wait(lambda: "B done" in self.log)
         self.assertNotIn("A done", self.log)
 
+    def test_removing_the_only_running_job_never_counts_below_zero(self):
+        bg = self.mods_api._background
+        gate = self.threading.Event()
+        self.addCleanup(gate.set)
+        bg("A", lambda progress: gate.wait(5))  # still winding down after it's removed
+        self.wait(lambda: self.mods_api._running[0] is not None)
+        a = self.call("/api/queue")["items"][0]
+        self.call("/api/queue/remove", {"id": a["id"]})
+        self.assertEqual(self.mods_api._queue_state()["count"], 0)
+        gate.set()
+        self.wait(lambda: self.mods_api._running[0] is None)
+        self.assertEqual(self.mods_api._queue_state()["count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
