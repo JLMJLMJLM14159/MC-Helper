@@ -75,7 +75,7 @@ def _guarded(fn):
 # already downloaded is kept (finished files stay; modpacks keep theirs in the cache).
 _qlock = threading.RLock()
 QUEUE: list = []          # [{"id", "label", "work", "project_id", "cleanup", "progress", "queued", "stop"}]
-FAILED: list = []         # recent queued jobs that failed: [{"label", "error"}]
+FAILED: list = []         # recent jobs that failed: [{"id", "label", "error", "spec"}] (spec: can be retried)
 PAUSE = {"reason": None}  # None, "stopped" (the downloads Stop button) or "world" (a data pack needs a world)
 _running: list = [None]   # the job running now (always QUEUE[0] while it runs)
 
@@ -124,7 +124,8 @@ def save_queue() -> None:
     with _qlock:
         data = {"paused": PAUSE["reason"] if PAUSE["reason"] in ("stopped", "starting") else None,
                 "items": [{"id": q["id"], "label": q["label"], "project_id": q.get("project_id"),
-                           "progress": q.get("progress"), "spec": q["spec"]} for q in QUEUE if q.get("spec")]}
+                           "progress": q.get("progress"), "spec": q["spec"]} for q in QUEUE if q.get("spec")],
+                "failed": [dict(f) for f in FAILED]}
     try:
         f = _queue_file()
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -157,6 +158,11 @@ def restore_queue() -> int:
                           "work": work, "project_id": project_id, "cleanup": cleanup, "progress": saved.get("progress"),
                           "queued": True, "stop": None, "spec": spec})
             back += 1
+        for f in data.get("failed") or []:
+            if isinstance(f, dict) and f.get("label"):
+                FAILED.append({"id": f.get("id") or uuid.uuid4().hex[:8], "label": f["label"],
+                               "error": f.get("error") or "", "spec": f.get("spec")})
+        del FAILED[:-20]
         if back:
             PAUSE["reason"] = "stopped" if data.get("paused") == "stopped" else "starting"
     if back:
@@ -250,17 +256,22 @@ def _run(item: dict) -> None:
         if why == "removed" and item.get("cleanup"):
             item["cleanup"]()
     elif error is not None:
+        fail_id = uuid.uuid4().hex[:8]
+        tasks.TASK["retry_id"] = fail_id if item.get("spec") else None  # ready before the page sees the error
         _finish_error(error, item["project_id"])
         if tasks.TASK.get("needs_world"):
+            tasks.TASK["retry_id"] = None
             with _qlock:
                 PAUSE["reason"] = "world"  # wait for the world to be picked (or cancelled)
-        elif item["queued"]:
+        else:
             import logbuf
             err = tasks.TASK.get("error") or str(error)
+            entry = {"id": fail_id, "label": item["label"], "error": err, "spec": item.get("spec")}
             with _qlock:
-                FAILED.append({"label": item["label"], "error": err})
+                FAILED.append(entry)
                 del FAILED[:-20]
-            logbuf.add("helper", f"Queued job failed: {item['label']} — {err}", "error")
+            if item["queued"]:
+                logbuf.add("helper", f"Queued job failed: {item['label']} — {err}", "error")
     else:
         tasks.finish()
     relay.RELAY.reset_cancel("content")
@@ -278,7 +289,9 @@ def queue_snapshot() -> dict:
     with _qlock:
         return {"items": [{"id": q["id"], "label": q["label"], "running": q is _running[0],
                            "progress": None if q is _running[0] else q.get("progress")} for q in QUEUE],
-                "paused": PAUSE["reason"], "failed": list(FAILED)}
+                "paused": PAUSE["reason"],
+                "failed": [{"id": f.get("id"), "label": f["label"], "error": f["error"], "can_retry": bool(f.get("spec"))}
+                           for f in FAILED]}
 
 
 def _find(body):
@@ -327,6 +340,26 @@ def post_queue_move(query, body):
             _interrupt(running, "moved")
     save_queue()
     return 200, queue_snapshot()
+
+
+@api("POST", "/api/queue/retry")
+def post_queue_retry(query, body):
+    """Put a failed job back in the queue (at the end, or straight away if nothing's running)."""
+    with _qlock:
+        f = next((x for x in FAILED if x.get("id") == body.get("id")), None)
+        if f is None:
+            return 400, {"error": "That's no longer in the failed list"}
+        if not f.get("spec"):
+            return 400, {"error": "That one can't be retried — start it again from where you first did"}
+        FAILED.remove(f)
+    if tasks.TASK.get("retry_id") == f["id"]:
+        tasks.TASK["retry_id"] = None
+    try:
+        status, obj = queue_job(f["label"], f["spec"]["kind"], f["spec"].get("args") or {})
+    except Exception as e:  # noqa: BLE001  e.g. its uploaded file is gone
+        save_queue()
+        return 400, {"error": f"Can't retry that: {e}"}
+    return status, dict(obj, queue=queue_snapshot())
 
 
 @api("POST", "/api/queue/clear")

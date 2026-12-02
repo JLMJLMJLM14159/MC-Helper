@@ -1084,6 +1084,25 @@ const tests = {
       await page.getByText('Downloaded a.jar (1 of 3) · 3 KB / 5.0 MB · 0.0% · 300 B/s').waitFor({ timeout: 3000 });
     });
   },
+  async 'failed downloads have Retry (in the error and in the queue)'() {
+    await withPage(state({ task: { seq: 1, active: false } }), async (page, posts, setState) => {
+      await page.waitForTimeout(600);
+      setState(state({ task: { seq: 2, active: false, label: 'Install Iris', done: 0, total: 1, error: 'Download failed (HTTP 503)', retry_id: 'f1' },
+        queue: { count: 0, paused: null, failed: 1, running: false } }));
+      await page.locator('#error').getByText('Download failed (HTTP 503)').waitFor({ timeout: 3000 });
+      await page.locator('#error').getByRole('button', { name: '↻ Retry' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/queue/retry').at(-1).body, { id: 'f1' });
+      await page.route('**/api/queue', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [], paused: null,
+        failed: [{ id: 'f2', label: 'Install Sodium into Survival+', error: 'Modrinth answered HTTP 500', can_retry: true },
+          { id: 'f3', label: 'Old import', error: 'gone', can_retry: false }] }) }));
+      await page.getByRole('button', { name: /Queue:/ }).click();
+      await page.getByRole('button', { name: 'Retry Install Sodium into Survival+' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/queue/retry').at(-1).body, { id: 'f2' });
+      assert.strictEqual(await page.getByRole('button', { name: 'Retry Old import' }).count(), 0, "can't be retried: no button");
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

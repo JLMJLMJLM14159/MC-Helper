@@ -11,7 +11,7 @@ import relay
 _lock = threading.Lock()
 _started = [0.0]
 TASK = {"seq": 0, "active": False, "label": "", "done": 0, "total": 0, "error": None, "needs_world": None,
-        "stopped": False}
+        "stopped": False, "retry_id": None}
 
 
 def start(label: str, total: int = 1) -> bool:
@@ -20,7 +20,7 @@ def start(label: str, total: int = 1) -> bool:
         if TASK["active"]:
             return False
         TASK.update(seq=TASK["seq"] + 1, active=True, label=label, done=0, total=max(total, 1),
-                    error=None, needs_world=None, stopped=False)
+                    error=None, needs_world=None, stopped=False, retry_id=None)
         _started[0] = time.time()
         relay.CONTENT_METER.begin(0)
         relay.RELAY.reset_cancel("content")

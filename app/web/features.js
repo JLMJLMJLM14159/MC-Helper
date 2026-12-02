@@ -1134,7 +1134,8 @@ function drawQueue() {
   });
   const failed = (q.failed || []).length ? el('div', {}, el('h3', {}, 'Failed'),
     el('ul', {}, ...q.failed.map((f) => el('li', { class: 'mod' }, el('div', { class: 'grow' },
-      el('div', { class: 'title' }, f.label), el('div', { class: 'sub' }, f.error)))))) : null;
+      el('div', { class: 'title' }, f.label), el('div', { class: 'sub' }, f.error)),
+      f.can_retry ? el('button', { 'aria-label': `Retry ${f.label}`, onclick: () => retryFailed(f.id) }, '↻ Retry') : null)))) : null;
   area.replaceChildren(...head, paused || '',
     n ? el('ul', { id: 'queue-list' }, ...rows) : el('p', { class: 'muted' }, 'Nothing downloading or waiting. Click Install on things and they\'ll line up here.'),
     failed || '',

@@ -437,6 +437,17 @@ const $ = (id) => document.getElementById(id);
 let state = {};
 let pageError = null;  // errors from actions on this page; kept across polls
 function showError(msg) { pageError = msg; render(); }
+let pageRetry = null;  // { id, msg }: the failed download that error message is about, which can be retried
+async function retryFailed(id) {
+  pageError = null;
+  pageRetry = null;
+  try {
+    const r = await call('POST', '/api/queue/retry', { id });
+    if (typeof queueData !== 'undefined' && r.queue) queueData = r.queue;
+  } catch (e) { showError(e.message); }
+  poll();
+  if (typeof drawQueue === 'function' && !$('queue-area').hidden) loadQueue();
+}
 let modsLoadedFor = null;   // pack folder whose mods are on screen
 let shownPackFolder;        // pack the search results belong to
 let showSignin = false;
@@ -497,6 +508,10 @@ function render() {
   const err = pageError || state.error;
   $('error').hidden = !err;
   $('error').textContent = err || '';
+  if (err && pageRetry && pageRetry.msg === err) {
+    const id = pageRetry.id;
+    $('error').append(' ', el('button', { class: 'small-btn', onclick: () => retryFailed(id) }, '↻ Retry'));
+  }
 
   const access = state.access || { unlocked: true };
   if (wasLocked && access.unlocked) { location.reload(); return; }
@@ -1098,7 +1113,7 @@ function renderTask() {
   if (handledTaskSeq === null) handledTaskSeq = t.active ? (t.seq || 0) - 1 : (t.seq || 0);  // don't replay old results
   if (!t.active && t.seq !== undefined && t.seq !== handledTaskSeq) {
     handledTaskSeq = t.seq;
-    if (t.error) showError(t.error);
+    if (t.error) { showError(t.error); pageRetry = t.retry_id ? { id: t.retry_id, msg: t.error } : null; render(); }
     $('task-done').textContent = t.stopped ? 'Paused — it stays first in the queue. Click Resume to carry on.' : '';
     $('task-done').hidden = !t.stopped || !(state.queue && state.queue.paused);
     loadPacks();  // a modpack install / import may have made and selected a new pack

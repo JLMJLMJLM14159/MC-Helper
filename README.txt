@@ -162,6 +162,8 @@ SLOW DOWNLOADS
   stays first; Resume carries on). "Do now" moves another one in front: the
   running one pauses, keeps what it already downloaded (shown as a small bar),
   and carries on afterwards. You can also move jobs up/down or remove them.
+  Failed downloads are listed in the queue with "Retry" (also next to the
+  error message), and are remembered across restarts.
 - A modpack install (or modpack update) that stops part-way keeps what it
   already downloaded; installing again only fetches the rest.
 - The queue is saved to disk after every change (game\queue.json), so updating

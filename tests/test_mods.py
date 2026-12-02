@@ -904,8 +904,9 @@ class QueueSurvivesRestartTests(ModsApiTests):
 
     def _restart(self):
         import mods_api
-        with mods_api._qlock:
+        with mods_api._qlock:  # what a fresh start looks like: nothing in memory
             mods_api.QUEUE.clear()
+            mods_api.FAILED.clear()
             mods_api.PAUSE["reason"] = None
         return mods_api.restore_queue()
 
@@ -960,4 +961,23 @@ class QueueSurvivesRestartTests(ModsApiTests):
             {"label": "Import", "spec": {"kind": "import_file", "args": {"path": str(self.g / "gone.mrpack")}}}]}))
         self.assertEqual(self._restart(), 0)
         self.assertEqual(mods_api.QUEUE, [])
+
+    def test_failed_jobs_can_be_retried_even_after_a_restart(self):
+        import mods_api
+        p = self.select_new()
+        status, body = self.call("POST", "/api/install", body={"kind": "mod", "project_id": "later", "title": "Later"})
+        t = self.tasks.snapshot()
+        self.assertIn("No version", t["error"])
+        q = self.call("GET", "/api/queue")[1]
+        self.assertEqual([(f["label"], f["can_retry"]) for f in q["failed"]], [("Install Later into P", True)])
+        self.assertEqual(t["retry_id"], q["failed"][0]["id"], "the error message can offer Retry")
+        self.assertEqual(self._restart(), 0)  # nothing waiting, but the failure is remembered
+        q = self.call("GET", "/api/queue")[1]
+        self.assertEqual(len(q["failed"]), 1)
+        self.mr.add("later", "Later", "l1", "later.jar", b"L")  # now it exists
+        status, body = self.call("POST", "/api/queue/retry", body={"id": q["failed"][0]["id"]})
+        self.assertEqual(status, 200)
+        self.assertTrue((self.g / "packs" / p["folder"] / "mods" / "later.jar").is_file())
+        self.assertEqual(self.call("GET", "/api/queue")[1]["failed"], [])
+        self.assertEqual(self.call("POST", "/api/queue/retry", body={"id": "nope"})[0], 400)
 
