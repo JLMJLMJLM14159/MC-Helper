@@ -1154,6 +1154,32 @@ const tests = {
       assert.strictEqual(await page.getByRole('button', { name: 'Retry Old import' }).count(), 0, "can't be retried: no button");
     });
   },
+  async 'the queue screen has Pause and Resume'() {
+    const item = (running) => ({ id: 'a', label: 'Install Iris into Survival+', running, progress: running ? null : { done: 3, total: 10 } });
+    const running = { items: [item(true), { id: 'b', label: 'Install Sodium', running: false }], paused: null, stopping: false, failed: [] };
+    const stopping = { ...running, paused: 'stopped', stopping: true };
+    const paused = { items: [item(false), { id: 'b', label: 'Install Sodium', running: false }], paused: 'stopped', stopping: false, failed: [] };
+    let now = running;
+    await withPage(state({ task: { seq: 2, active: true, label: 'Install Iris', done: 3, total: 10 }, queue: { count: 1, paused: null, failed: 0, running: true } }),
+      async (page, posts, setState) => {
+        await page.route('**/api/queue**', (r) => {
+          const p = new globalThis.URL(r.request().url()).pathname;
+          if (p === '/api/queue/stop') { posts.push({ path: p }); now = stopping; }
+          if (p === '/api/queue/resume') { posts.push({ path: p }); now = running; }
+          return r.fulfill({ contentType: 'application/json', body: JSON.stringify(now) });
+        });
+        await page.getByRole('button', { name: /Queue:/ }).click();
+        await page.getByRole('button', { name: '⏸ Pause' }).click();
+        await page.getByRole('button', { name: 'Pausing…' }).waitFor({ timeout: 3000 });
+        assert.ok(await page.getByRole('button', { name: 'Pausing…' }).isDisabled());
+        assert.ok(posts.some((p) => p.path === '/api/queue/stop'));
+        now = paused;  // the step has wound down
+        setState(state({ task: { seq: 2, active: false, stopped: true }, queue: { count: 2, paused: 'stopped', failed: 0, running: false } }));
+        await page.locator('#queue-area').getByRole('button', { name: '▶ Resume' }).click();
+        await page.getByRole('button', { name: '⏸ Pause' }).waitFor({ timeout: 3000 });
+        assert.ok(posts.some((p) => p.path === '/api/queue/resume'));
+      });
+  },
   async 'CurseForge mode: search opens CurseForge, paste a link, install the right file'() {
     await withPage(state(), async (page, posts) => {
       await page.route('**/api/settings', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ parallel: 16, search_source: 'curseforge' }) }));

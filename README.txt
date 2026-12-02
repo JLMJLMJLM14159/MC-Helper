@@ -175,7 +175,8 @@ SLOW DOWNLOADS
   stops the other.
 - Queue: everything you install lines up in one queue. The first one downloads
   and stays in the queue until it has completely finished. Stop pauses it (it
-  stays first; Resume carries on). Stop also tells Firefox to drop the files
+  stays first; Resume carries on). The queue screen has the same Pause /
+  Resume button at the top. Stop also tells Firefox to drop the files
   it was downloading, so the internet is free straight away; the button says
   "Stopping..." for the moment the current step needs to wind down (also with
   Direct connection on a very slow line). A job that

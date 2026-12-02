@@ -1161,7 +1161,7 @@ async function loadQueue() {
 let queueSig = '';
 function renderQueue() {
   const q = state.queue || {};
-  const sig = `${q.count}|${q.paused}|${q.failed}|${state.task && state.task.seq}`;
+  const sig = `${q.count}|${q.paused}|${q.stopping}|${q.failed}|${state.task && state.task.seq}`;
   if (sig !== queueSig) { queueSig = sig; loadQueue(); } else drawQueue();  // live bar for the running one
 }
 async function queueAction(path, body) {
@@ -1181,9 +1181,18 @@ function drawQueue() {
   const why = { stopped: 'Paused because you pressed Stop. ',
     starting: 'Put back after MC Helper restarted — waiting for Firefox to connect, then it carries on by itself. ' }[q.paused]
     || 'Paused until you pick a world for the data pack (or cancel). ';
-  const paused = q.paused ? el('div', { class: 'banner warn' }, why,
-    el('button', { class: 'primary', onclick: () => queueAction('/api/queue/resume') }, 'Resume')) : null;
+  const paused = q.paused ? el('div', { class: 'banner warn' }, why) : null;
   const n = q.items.length;
+  // Pause / Resume for the whole queue (the same as Stop / Resume on the Downloads card).
+  const runningNow = q.items.some((it) => it.running);
+  const controls = [];
+  if (q.stopping) controls.push(el('button', { id: 'queue-pause', disabled: '' }, 'Pausing…'));
+  else if (runningNow || (n && !q.paused)) {
+    controls.push(el('button', { id: 'queue-pause', title: 'Pause downloads: what is downloading keeps its progress and stays first',
+      onclick: () => queueAction('/api/queue/stop') }, '⏸ Pause'));
+  }
+  if (q.paused && n) controls.push(el('button', { id: 'queue-resume', class: 'primary', onclick: () => queueAction('/api/queue/resume') }, '▶ Resume'));
+  const controlRow = controls.length ? el('div', { class: 'row', style: 'margin: 6px 0 10px;' }, ...controls) : null;
   const bar = (frac) => el('div', { class: 'bar mini' }, el('div', { style: `width: ${(Math.min(Math.max(frac, 0), 1) * 100).toFixed(1)}%` }));
   const rows = q.items.map((it, i) => {
     let status = null;
@@ -1210,7 +1219,7 @@ function drawQueue() {
     el('ul', {}, ...q.failed.map((f) => el('li', { class: 'mod' }, el('div', { class: 'grow' },
       el('div', { class: 'title' }, f.label), el('div', { class: 'sub' }, f.error)),
       f.can_retry ? el('button', { 'aria-label': `Retry ${f.label}`, onclick: () => retryFailed(f.id) }, '↻ Retry') : null)))) : null;
-  area.replaceChildren(...head, paused || '',
+  area.replaceChildren(...head, controlRow || '', paused || '',
     n ? el('ul', { id: 'queue-list' }, ...rows) : el('p', { class: 'muted' }, 'Nothing downloading or waiting. Click Install on things and they\'ll line up here.'),
     failed || '',
     (n || (q.failed || []).length) ? el('div', { class: 'row', style: 'margin-top: 10px;' },
