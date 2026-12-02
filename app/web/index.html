@@ -782,7 +782,7 @@ function fmtBytes(n) {
   if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
   if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
   if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${n} B`;
+  return `${Math.round(n)} B`;
 }
 // "312.4 MB / 1.02 GB · 29.9% · 4.2 MB/s" (parts left out when unknown)
 function fmtTransfer(b) {

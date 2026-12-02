@@ -1078,6 +1078,12 @@ const tests = {
       await page.waitForEvent('load', { timeout: 6000 });
     });
   },
+  async 'very slow speeds show whole bytes'() {
+    await withPage(state({ task: { seq: 1, active: true, label: 'Downloaded a.jar', done: 1, total: 3, error: null,
+      bytes: { done: 2560.75, total: 5242880, speed: 300.234394 } } }), async (page) => {
+      await page.getByText('Downloaded a.jar (1 of 3) · 3 KB / 5.0 MB · 0.0% · 300 B/s').waitFor({ timeout: 3000 });
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });
