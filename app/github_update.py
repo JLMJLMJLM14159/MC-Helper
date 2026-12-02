@@ -11,7 +11,7 @@ from typing import Optional
 import config
 import relay
 
-REPO = "JLMJLMJLM14159/Minecraft-launcher-with-firefox-extension"
+REPO = "JLMJLMJLM14159/MC-Helper"
 BRANCH = "main"
 API = "https://api.github.com/repos/{repo}"
 VERSION_FILE = config.APP_DIR / "VERSION"

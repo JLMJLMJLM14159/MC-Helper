@@ -16,7 +16,7 @@ API = f"https://api.github.com/repos/{github_update.REPO}"
 
 def repo_zip():
     buf = io.BytesIO()
-    top = f"JLMJLMJLM14159-Minecraft-launcher-with-firefox-extension-{SHA[:7]}/"
+    top = f"JLMJLMJLM14159-MC-Helper-{SHA[:7]}/"
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr(top + "app/server.py", "NEW")
         z.writestr(top + "start.bat", "BAT")
