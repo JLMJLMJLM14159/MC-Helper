@@ -1104,8 +1104,10 @@ function drawQueue() {
     el('p', { class: 'muted', style: 'margin-top: 0; font-size: 13px;' },
       'The first one downloads; it stays here until it has finished. Moving another one to the front pauses it '
       + 'and keeps what it already downloaded.')];
-  const paused = q.paused ? el('div', { class: 'banner warn' },
-    q.paused === 'stopped' ? 'Paused because you pressed Stop. ' : 'Paused until you pick a world for the data pack (or cancel). ',
+  const why = { stopped: 'Paused because you pressed Stop. ',
+    starting: 'Put back after MC Helper restarted — waiting for Firefox to connect, then it carries on by itself. ' }[q.paused]
+    || 'Paused until you pick a world for the data pack (or cancel). ';
+  const paused = q.paused ? el('div', { class: 'banner warn' }, why,
     el('button', { class: 'primary', onclick: () => queueAction('/api/queue/resume') }, 'Resume')) : null;
   const n = q.items.length;
   const bar = (frac) => el('div', { class: 'bar mini' }, el('div', { style: `width: ${(Math.min(Math.max(frac, 0), 1) * 100).toFixed(1)}%` }));

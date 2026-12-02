@@ -42,8 +42,12 @@ def post_backup(query, body):
     except ValueError as e:
         return 400, {"error": str(e)}
     world = str(body.get("world", ""))
-    return mods_api._background(f"Backing up {world}…", lambda progress: worlds.backup(
-        packs_api.GAME_DIR, f, world, progress=progress))
+    return mods_api.queue_job(f"Back up {world}", "world_backup", {"folder": f, "world": world})
+
+
+@mods_api.job_kind("world_backup")
+def _job_world_backup(a):
+    return (lambda progress: worlds.backup(packs_api.GAME_DIR, a["folder"], a["world"], progress=progress)), None, None
 
 
 @api("POST", "/api/worlds/restore")

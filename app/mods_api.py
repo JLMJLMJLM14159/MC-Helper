@@ -80,11 +80,114 @@ PAUSE = {"reason": None}  # None, "stopped" (the downloads Stop button) or "worl
 _running: list = [None]   # the job running now (always QUEUE[0] while it runs)
 
 
-def _background(label: str, work, project_id=None, cleanup=None):
+# ---- jobs that survive restarts: each kind rebuilds its work from a small description ----
+JOB_KINDS: dict = {}  # name -> build(args) -> (work, project_id, cleanup)
+
+
+def job_kind(name: str):
+    def deco(build):
+        JOB_KINDS[name] = build
+        return build
+    return deco
+
+
+def queue_job(label: str, kind: str, args: dict):
+    """Queue a job that's saved to disk, so it survives updates, restarts and crashes."""
+    work, project_id, cleanup = JOB_KINDS[kind](args)
+    return _background(label, work, project_id, cleanup, spec={"kind": kind, "args": args})
+
+
+def _pack_at(folder: str):
+    """(pack_dir, {"mc_version", "loader"}) of one pack, looked up when the job runs."""
+    import packs
+    pack = packs.get_pack(packs_api.GAME_DIR, folder) if folder else None
+    if pack is None:
+        raise mods.ModError("That modpack isn't there any more")
+    return packs.pack_dir(packs_api.GAME_DIR, folder), {"mc_version": pack["mc_version"], "loader": pack["loader"]}
+
+
+def _selected_folder() -> str:
+    sel = packs_api.selected()
+    if sel is None:
+        raise ValueError(packs_api.NO_PACK)
+    return sel[0]
+
+
+def _queue_file():
+    return packs_api.GAME_DIR / "queue.json"
+
+
+def save_queue() -> None:
+    """Write the queue to disk (after every change), so a restart or crash doesn't lose it."""
+    import json
+    import os
+    with _qlock:
+        data = {"paused": PAUSE["reason"] if PAUSE["reason"] in ("stopped", "starting") else None,
+                "items": [{"id": q["id"], "label": q["label"], "project_id": q.get("project_id"),
+                           "progress": q.get("progress"), "spec": q["spec"]} for q in QUEUE if q.get("spec")]}
+    try:
+        f = _queue_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f.name + ".part")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError:
+        pass
+
+
+def restore_queue() -> int:
+    """Put back the queue saved before MC Helper last stopped (update, restart or crash).
+    A queue that was running waits for Firefox (or Direct connection), then carries on."""
+    import json
+    import logbuf
+    try:
+        data = json.loads(_queue_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    back = 0
+    with _qlock:
+        for saved in data.get("items") or []:
+            spec = saved.get("spec") or {}
+            try:
+                work, project_id, cleanup = JOB_KINDS[spec["kind"]](spec.get("args") or {})
+            except Exception as e:  # noqa: BLE001  a job that can't come back is skipped, not fatal
+                logbuf.add("helper", f"Couldn't put back '{saved.get('label')}' in the queue: {e}", "error")
+                continue
+            QUEUE.append({"id": saved.get("id") or uuid.uuid4().hex[:8], "label": saved.get("label") or "Download",
+                          "work": work, "project_id": project_id, "cleanup": cleanup, "progress": saved.get("progress"),
+                          "queued": True, "stop": None, "spec": spec})
+            back += 1
+        if back:
+            PAUSE["reason"] = "stopped" if data.get("paused") == "stopped" else "starting"
+    if back:
+        logbuf.add("helper", f"Put back {back} download{'s' if back != 1 else ''} in the queue"
+                   + (" (paused — Resume to carry on)" if PAUSE["reason"] == "stopped" else " — it carries on by itself"))
+        if PAUSE["reason"] == "starting":
+            threading.Thread(target=_start_when_connected, daemon=True).start()
+    save_queue()
+    return back
+
+
+def _start_when_connected() -> None:
+    import time
+    while True:
+        with _qlock:
+            if PAUSE["reason"] != "starting" or not QUEUE:
+                return
+            if relay.RELAY.connected():
+                PAUSE["reason"] = None
+                break
+        time.sleep(1)
+    save_queue()
+    _pump()
+
+
+def _background(label: str, work, project_id=None, cleanup=None, spec=None):
     """Add `work(progress)` to the download queue (it starts at once if nothing else is
-    running). Returns an API response. `cleanup()` runs if the job is removed."""
+    running). Returns an API response. `cleanup()` runs if the job is removed. Jobs with a
+    `spec` (see queue_job) are saved to disk."""
     item = {"id": uuid.uuid4().hex[:8], "label": label, "work": work, "project_id": project_id,
-            "cleanup": cleanup, "progress": None, "queued": False, "stop": None}
+            "cleanup": cleanup, "progress": None, "queued": False, "stop": None, "spec": spec}
     with _qlock:
         if PAUSE["reason"] == "world" and _running[0] is None:
             PAUSE["reason"] = None  # this is the answer to "which world?": it goes first
@@ -99,6 +202,7 @@ def _background(label: str, work, project_id=None, cleanup=None):
         position = QUEUE.index(item)
         starts_now = _running[0] is None and position == 0 and (not PAUSE["reason"] or item.get("solo"))
         item["queued"] = not starts_now
+    save_queue()
     _pump()
     if starts_now:
         return 200, {"started": True}
@@ -160,6 +264,7 @@ def _run(item: dict) -> None:
     else:
         tasks.finish()
     relay.RELAY.reset_cancel("content")
+    save_queue()
     _pump()
 
 
@@ -199,6 +304,7 @@ def post_queue_remove(query, body):
             PAUSE["reason"] = None
     if not running and item.get("cleanup"):
         item["cleanup"]()
+    save_queue()
     return 200, queue_snapshot()
 
 
@@ -219,6 +325,7 @@ def post_queue_move(query, body):
         running = _running[0]
         if running is not None and QUEUE[0] is not running:
             _interrupt(running, "moved")
+    save_queue()
     return 200, queue_snapshot()
 
 
@@ -235,6 +342,7 @@ def post_queue_clear(query, body):
     for item in dropped:
         if item is not running and item.get("cleanup"):
             item["cleanup"]()
+    save_queue()
     return 200, queue_snapshot()
 
 
@@ -249,6 +357,7 @@ def post_queue_stop(query, body):
             PAUSE["reason"] = "stopped"
     import logbuf
     logbuf.add("helper", "Stop: downloads paused")
+    save_queue()
     return 200, queue_snapshot()
 
 
@@ -257,6 +366,7 @@ def post_queue_resume(query, body):
     with _qlock:
         PAUSE["reason"] = None
     _pump()
+    save_queue()
     return 200, queue_snapshot()
 
 
@@ -333,9 +443,17 @@ def post_install(query, body):
     target = body.get("target") if body.get("target") in ("new", "world") else None
     title = str(body.get("title") or "")[:80]
     label = f"Install {title} into {_pack_name()}" if title else "Starting download…"
-    return _background(label, lambda progress: mods.install_content(
-        pack_dir, project_id, kind=kind, world=world, target=target, progress=progress,
-        mc_version=p["mc_version"], loader=p["loader"]), project_id)
+    return queue_job(label, "install", {"folder": _selected_folder(), "kind": kind, "project_id": project_id,
+                                        "world": world, "target": target})
+
+
+@job_kind("install")
+def _job_install(a):
+    def work(progress):
+        pack_dir, p = _pack_at(a["folder"])
+        return mods.install_content(pack_dir, a["project_id"], kind=a["kind"], world=a.get("world"),
+                                    target=a.get("target"), progress=progress, **p)
+    return work, a["project_id"], None
 
 
 @api("POST", "/api/remove")
@@ -359,15 +477,23 @@ def post_update_all(query, body):
         pack_dir, p = _pack()
     except ValueError as e:
         return 400, {"error": str(e)}
-    import details
-    import modpack_link
     files = body.get("files")
-    only = {str(f) for f in files} if isinstance(files, list) else None
-    # Ticked items are updated even if pinned; modpack content never (it changes with the modpack).
-    skip = (set() if only is not None else set(details.pins(pack_dir))) | modpack_link.locked_project_ids(pack_dir)
-    label = f"Update {len(only)} selected in {_pack_name()}" if only is not None else "Checking for updates…"
-    return _background(label, lambda progress: mods.update_all_content(
-        pack_dir, kind=kind, progress=progress, skip=skip, only=only, **p))
+    only = sorted({str(f) for f in files}) if isinstance(files, list) else None
+    label = f"Update {len(only)} selected in {_pack_name()}" if only is not None else f"Update all in {_pack_name()}"
+    return queue_job(label, "update_all", {"folder": _selected_folder(), "kind": kind, "only": only})
+
+
+@job_kind("update_all")
+def _job_update_all(a):
+    def work(progress):
+        import details
+        import modpack_link
+        pack_dir, p = _pack_at(a["folder"])
+        only = set(a["only"]) if a.get("only") is not None else None
+        # Ticked items are updated even if pinned; modpack content never (it changes with the modpack).
+        skip = (set() if only is not None else set(details.pins(pack_dir))) | modpack_link.locked_project_ids(pack_dir)
+        return mods.update_all_content(pack_dir, kind=a["kind"], progress=progress, skip=skip, only=only, **p)
+    return work, None, None
 
 
 @api("POST", "/api/bulk")
@@ -464,8 +590,15 @@ def post_install_shader_mod(query, body):
     if not support["mod"]:
         return 400, {"error": "No shader mod is available for this modpack's version and loader"}
     slug = support["mod"]
-    return _background(f"Installing {slug}…", lambda progress: mods.install_content(
-        pack_dir, mods._project_id(slug) or slug, kind="mod", progress=progress, **p))
+    return queue_job(f"Install {slug} into {_pack_name()}", "shader_mod", {"folder": _selected_folder(), "slug": slug})
+
+
+@job_kind("shader_mod")
+def _job_shader_mod(a):
+    def work(progress):
+        pack_dir, p = _pack_at(a["folder"])
+        return mods.install_content(pack_dir, mods._project_id(a["slug"]) or a["slug"], kind="mod", progress=progress, **p)
+    return work, None, None
 
 
 @api("POST", "/api/install-modpack")
@@ -473,12 +606,19 @@ def post_install_modpack(query, body):
     import mrpack
     project_id = str(body.get("project_id", ""))
     version_id = str(body.get("version_id") or "")
-
-    def work(progress):
-        pack = mrpack.install_modpack(packs_api.GAME_DIR, project_id, progress=progress, version_id=version_id)
-        packs_api.select(pack["folder"])
     title = str(body.get("title") or "")[:80]
-    return _background(f"Install the modpack {title}" if title else "Downloading the modpack file…", work)
+    return queue_job(f"Install the modpack {title}" if title else "Install a modpack", "modpack",
+                     {"project_id": project_id, "version_id": version_id})
+
+
+@job_kind("modpack")
+def _job_modpack(a):
+    def work(progress):
+        import mrpack
+        pack = mrpack.install_modpack(packs_api.GAME_DIR, a["project_id"], progress=progress,
+                                      version_id=a.get("version_id") or "")
+        packs_api.select(pack["folder"])
+    return work, None, None
 
 
 @api("POST", "/api/open-folder")
@@ -547,19 +687,32 @@ def post_import_modpack_file(query, stream, length):
         path.unlink(missing_ok=True)
         raise
 
-    def work(progress):
-        try:
-            import curseforge
-            pack = curseforge.install_any(packs_api.GAME_DIR, path, progress=progress)
-        finally:
-            path.unlink(missing_ok=True)
-        packs_api.select(pack["folder"])
-        if pack.get("missing"):  # made, but CurseForge wouldn't give some files: say which
-            raise mods.ModError(curseforge.missing_message(pack))
-    status, obj = _background("Importing a .mrpack file", work, cleanup=lambda: path.unlink(missing_ok=True))
+    status, obj = queue_job("Import a modpack file", "import_file", {"path": str(path)})
     if status != 200:
         path.unlink(missing_ok=True)
     return status, obj
+
+
+@job_kind("import_file")
+def _job_import_file(a):
+    from pathlib import Path
+    path = Path(a["path"])
+    if not path.is_file():
+        raise ValueError("the uploaded file is gone")
+
+    def work(progress):
+        import curseforge
+        try:
+            pack = curseforge.install_any(packs_api.GAME_DIR, path, progress=progress)
+        except BaseException:
+            if not relay.RELAY.cancelled("content"):
+                path.unlink(missing_ok=True)  # failed for good (a paused import keeps it, to carry on)
+            raise
+        path.unlink(missing_ok=True)
+        packs_api.select(pack["folder"])
+        if pack.get("missing"):  # made, but CurseForge wouldn't give some files: say which
+            raise mods.ModError(curseforge.missing_message(pack))
+    return work, None, lambda: path.unlink(missing_ok=True)
 
 
 @api("GET", "/api/modpack-info")
@@ -598,8 +751,15 @@ def post_modpack_update(query, body):
     import game
     if game.STATE.get("busy"):
         return 400, {"error": "Close Minecraft before updating the modpack"}
-    return _background("Updating the modpack…", lambda progress: modpack_link.update(
-        packs_api.GAME_DIR, folder, version_id, progress=progress))
+    return queue_job(f"Update the modpack {_pack_name()}", "modpack_update", {"folder": folder, "version_id": version_id})
+
+
+@job_kind("modpack_update")
+def _job_modpack_update(a):
+    def work(progress):
+        import modpack_link
+        return modpack_link.update(packs_api.GAME_DIR, a["folder"], a["version_id"], progress=progress)
+    return work, None, None
 
 
 @api("POST", "/api/modpack/unlink")
@@ -617,6 +777,7 @@ def post_task_dismiss(query, body):
     with _qlock:
         if PAUSE["reason"] == "world":
             PAUSE["reason"] = None
+    save_queue()
     _pump()
     return 200, {"ok": True}
 

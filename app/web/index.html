@@ -539,7 +539,8 @@ function render() {
   $('dl-stop').hidden = !t.active;
   $('dl-resume').hidden = !(q.paused && !t.active);
   $('dl-idle').hidden = !!(t.active || q.count || q.paused);
-  $('queue-sub').textContent = [`${q.count || 0} waiting`, q.paused === 'stopped' ? 'paused' : q.paused ? 'waiting for a world' : '',
+  $('queue-sub').textContent = [`${q.count || 0} waiting`,
+    { stopped: 'paused', world: 'waiting for a world', starting: 'waiting for Firefox' }[q.paused] || '',
     q.failed ? `${q.failed} failed` : ''].filter(Boolean).join(' · ');
   $('queue-btn').classList.toggle('attention', !!(q.paused || q.failed));
   $('queue-btn').setAttribute('aria-label', `Queue: ${$('queue-sub').textContent}`);

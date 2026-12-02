@@ -162,8 +162,12 @@ SLOW DOWNLOADS
   stays first; Resume carries on). "Do now" moves another one in front: the
   running one pauses, keeps what it already downloaded (shown as a small bar),
   and carries on afterwards. You can also move jobs up/down or remove them.
-- A modpack install that stops part-way keeps what it already downloaded;
-  installing again only fetches the rest.
+- A modpack install (or modpack update) that stops part-way keeps what it
+  already downloaded; installing again only fetches the rest.
+- The queue is saved to disk after every change (game\queue.json), so updating
+  MC Helper, closing it or a crash doesn't lose it: it comes back when MC Helper
+  starts. A paused queue stays paused; one that was downloading carries on by
+  itself once Firefox (or Direct connection) is ready.
 - Parallel downloads (left column, under Settings): how many files download at
   once through Firefox (default 16, up to 32). More can be faster when your VPN
   slows each connection down.

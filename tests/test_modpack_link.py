@@ -67,6 +67,19 @@ class LinkTests(unittest.TestCase):
         self.assertFalse((d / "shaderpacks" / "pack.zip").exists())
         self.assertTrue((d / "mods" / "mine.jar").is_file(), "yours stay")
 
+    def test_stopped_modpack_update_keeps_its_downloads(self):
+        import store
+        store.configure(self.g / "cache")
+        v2 = make_mrpack([entry("mods/sodium-1.jar", b"SO1"), entry("mods/lithium-2.jar", b"LI2"), entry("mods/new.jar", b"NEW")], DEPS)
+        self.mr.add("fo", "Fab Opt", "fo-2", "fo-2.mrpack", v2, kind="modpack")
+        with self.assertRaises(mods.ModError):  # new.jar isn't on the CDN: it stops part-way
+            modpack_link.update(self.g, self.pack["folder"], "fo-2")
+        self.assertTrue(store.has(mrpack.hashlib.sha1(b"LI2").hexdigest()), "lithium-2 kept for next time")
+        self.mr.files["https://cdn.modrinth.com/data/new.jar"] = b"NEW"
+        del self.mr.files["https://cdn.modrinth.com/data/lithium-2.jar"]  # next try must use the kept copy
+        modpack_link.update(self.g, self.pack["folder"], "fo-2")
+        self.assertEqual((self.d / "mods" / "lithium-2.jar").read_bytes(), b"LI2")
+
     def test_unlink(self):
         modpack_link.unlink(self.d)
         self.assertIsNone(modpack_link.info(self.d))

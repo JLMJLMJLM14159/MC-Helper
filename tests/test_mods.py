@@ -897,3 +897,67 @@ class WarningTests(ModsApiTests):
     def test_no_mods_no_warnings(self):
         self.select_new()
         self.assertEqual(self.call("GET", "/api/warnings")[1]["warnings"], [])
+
+
+class QueueSurvivesRestartTests(ModsApiTests):
+    """The queue is saved after every change and put back when MC Helper starts again."""
+
+    def _restart(self):
+        import mods_api
+        with mods_api._qlock:
+            mods_api.QUEUE.clear()
+            mods_api.PAUSE["reason"] = None
+        return mods_api.restore_queue()
+
+    def _line_up(self):
+        import mods_api
+        p = self.select_new()
+        self.mr.add("iris", "Iris", "i1", "iris.jar", b"I")
+        mods_api.PAUSE["reason"] = "starting"  # hold the queue so both wait
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "sodium", "title": "Sodium"})
+        self.call("POST", "/api/install", body={"kind": "mod", "project_id": "iris", "title": "Iris"})
+        return self.g / "packs" / p["folder"] / "mods"
+
+    def test_saved_on_every_change_and_carries_on_after_a_crash(self):
+        import json, time, mods_api
+        mods_dir = self._line_up()
+        saved = json.loads((self.g / "queue.json").read_text())
+        self.assertEqual([i["label"] for i in saved["items"]], ["Install Sodium into P", "Install Iris into P"])
+        self.assertEqual(saved["items"][0]["spec"]["kind"], "install")
+        mods_api.PAUSE["reason"] = None  # it was running when MC Helper "crashed"
+        mods_api.save_queue()
+        relay.RELAY.last_seen = 0  # Firefox not there yet when MC Helper starts again
+        self.assertEqual(self._restart(), 2)
+        self.assertEqual(mods_api.PAUSE["reason"], "starting", "waits for Firefox")
+        self.assertFalse(mods_dir.exists() and any(mods_dir.iterdir()))
+        relay.RELAY.heartbeat()  # Firefox connects: it carries on by itself
+        try:
+            for _ in range(100):
+                if mods_dir.exists() and len(list(mods_dir.iterdir())) == 2:
+                    break
+                time.sleep(0.05)
+        finally:
+            relay.RELAY.last_seen = 0
+        self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "sodium-1.jar"])
+        self.assertEqual(json.loads((self.g / "queue.json").read_text())["items"], [], "done: nothing left saved")
+
+    def test_a_paused_queue_comes_back_paused(self):
+        import mods_api
+        mods_dir = self._line_up()
+        self.call("POST", "/api/queue/stop")
+        mods_api.PAUSE["reason"] = "stopped"
+        mods_api.save_queue()
+        self.assertEqual(self._restart(), 2)
+        self.assertEqual(mods_api.PAUSE["reason"], "stopped")
+        self.assertFalse(mods_dir.exists() and any(mods_dir.iterdir()), "nothing runs until Resume")
+        self.call("POST", "/api/queue/resume")
+        self.assertEqual(sorted(x.name for x in mods_dir.iterdir()), ["iris.jar", "sodium-1.jar"])
+
+    def test_a_job_that_cant_come_back_is_skipped(self):
+        import json, mods_api
+        (self.g / "queue.json").write_text(json.dumps({"paused": "stopped", "items": [
+            {"label": "Old thing", "spec": {"kind": "no-such-kind", "args": {}}},
+            {"label": "Import", "spec": {"kind": "import_file", "args": {"path": str(self.g / "gone.mrpack")}}}]}))
+        self.assertEqual(self._restart(), 0)
+        self.assertEqual(mods_api.QUEUE, [])
+

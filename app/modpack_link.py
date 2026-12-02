@@ -126,6 +126,17 @@ def update(game_dir: Path, folder: str, version_id: str, progress=None) -> dict:
             dest = mrpack._target(pack_dir, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(staging / rel, dest)
+    except BaseException:
+        # Stopped (or failed) part-way: keep what was downloaded, so the next try only fetches the rest.
+        import store
+        for rel, _f in todo:
+            p = staging / rel
+            if p.is_file() and new_files.get(rel):
+                try:
+                    store.keep(p, new_files[rel])
+                except OSError:
+                    pass
+        raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

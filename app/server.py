@@ -494,6 +494,10 @@ def main() -> None:
     import elsewhere_api  # noqa: F401  registers API routes
     import access_api  # noqa: F401  registers the access-key lock
     try:
+        mods_api.restore_queue()  # downloads that were queued when MC Helper last stopped
+    except Exception as e:  # noqa: BLE001  never stop MC Helper starting over this
+        logbuf.add("helper", f"Couldn't put back the download queue: {e}", "error")
+    try:
         migrated = packs.migrate_legacy(config.GAME_DIR)
     except OSError as e:
         print(e)
