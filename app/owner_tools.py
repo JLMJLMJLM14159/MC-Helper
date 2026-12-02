@@ -21,6 +21,11 @@ import access  # noqa: E402
 import config  # noqa: E402
 import ed25519  # noqa: E402
 
+# Only the owner may use these tools: MC Helper must be signed in with this Minecraft account
+# and this Microsoft email. (The email is kept as a SHA-256 fingerprint, not in plain text.)
+OWNER_NAME = "JLMJLMJLM7585"
+OWNER_EMAIL_SHA256 = "8fa07dded8a23e5e8daa04cf140dc4d1a66fba432e924ce533a6784596101e8c"
+
 SHARE_PARTS = ["start.bat", "README.txt", "app", "extension", "python"]
 SHARE_SKIP_NAMES = {"__pycache__", "owner_tools.py"}
 
@@ -117,7 +122,27 @@ def share(out: Path = None) -> Path:
     return out
 
 
+def owner_problem():
+    """None if MC Helper is signed in as the owner; otherwise why these tools won't run."""
+    import hashlib
+    from portablemc.auth import AuthDatabase, MicrosoftAuthSession
+    email = (config.load_config().get("email") or "").strip()
+    if not email:
+        return "Owner tools only work for the owner. Start MC Helper (start.bat) and sign in with the owner's account first."
+    db = AuthDatabase(config.GAME_DIR / "portablemc_auth.json")
+    db.load()
+    sess = db.get(email, MicrosoftAuthSession)
+    name = getattr(sess, "username", "") or ""
+    if (hashlib.sha256(email.lower().encode("utf-8")).hexdigest() != OWNER_EMAIL_SHA256
+            or name.lower() != OWNER_NAME.lower()):
+        return f"Owner tools only work for the owner's account. MC Helper is signed in as {name or email}."
+    return None
+
+
 def main(argv) -> None:
+    problem = owner_problem()
+    if problem:
+        raise SystemExit(problem)
     args = list(argv)
     if not args:
         print("1) Set up (first time)\n2) Make an access key\n3) Make a zip to share\n4) List the keys I've made")

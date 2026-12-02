@@ -123,6 +123,34 @@ class OwnerToolTests(unittest.TestCase):
         self.ot.setup(replace=True)
         self.assertNotEqual(access.load_pub(), PUB)
 
+    def _signed_in(self, email, username):
+        from portablemc.auth import AuthDatabase, MicrosoftAuthSession
+        game = self.root / "game"
+        game.mkdir(exist_ok=True)
+        sess = MicrosoftAuthSession()
+        sess.username, sess.uuid = username, UUID
+        db = AuthDatabase(game / "portablemc_auth.json")
+        db.put(email, sess)
+        db.save()
+        config.save_config({"email": email}, self.root / "config.json")
+
+    def test_only_the_owners_account_can_use_the_tools(self):
+        import hashlib
+        test_owner = hashlib.sha256(b"owner@example.com").hexdigest()  # (the real email stays out of the code)
+        with mock.patch.object(config, "CONFIG_FILE", self.root / "config.json"), \
+                mock.patch.object(config, "GAME_DIR", self.root / "game"), \
+                mock.patch.object(self.ot, "OWNER_EMAIL_SHA256", test_owner):
+            self.assertIn("sign in", self.ot.owner_problem())
+            with self.assertRaises(SystemExit):
+                self.ot.main(["list"])
+            self._signed_in("friend@example.com", "Friend")
+            self.assertIn("signed in as Friend", self.ot.owner_problem())
+            self._signed_in("someone@example.com", "JLMJLMJLM7585")  # right name, wrong email
+            self.assertIsNotNone(self.ot.owner_problem())
+            self._signed_in("Owner@Example.com", "JLMJLMJLM7585")
+            self.assertIsNone(self.ot.owner_problem(), "the owner (email in any letter case)")
+            self.ot.main(["list"])  # runs
+
     def test_parse_request(self):
         self.assertEqual(self.ot.parse_request(f"Notch {UUID}"), (UUID, "Notch"))
         self.assertEqual(self.ot.parse_request("Notch"), (None, "Notch"))
