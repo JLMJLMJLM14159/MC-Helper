@@ -554,6 +554,9 @@ function render() {
   const t = state.task || {};
   $('queue-btn').hidden = !(q.count || q.failed || q.paused || t.active);
   $('dl-stop').hidden = !t.active;
+  const stopping = !!t.active && !!q.stopping;  // asked to stop; finishing the current step
+  $('dl-stop').disabled = stopping;
+  $('dl-stop').textContent = stopping ? 'Stopping…' : '■ Stop';
   $('dl-resume').hidden = !(q.paused && !t.active);
   $('dl-idle').hidden = !!(t.active || q.count || q.paused);
   $('queue-sub').textContent = [`${q.count || 0} waiting`,

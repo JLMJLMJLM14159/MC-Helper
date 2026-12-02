@@ -156,6 +156,29 @@ class ProgressRouteTests(ServerTests):
         t.join(5)
         self.assertEqual(m.snapshot()["done"], 60)
 
+    def test_progress_for_a_stopped_download_says_gone(self):
+        """After Stop the extension is told 410, so Firefox stops downloading too."""
+        self.relay.heartbeat()
+        def fetch():
+            with relay.lane("content"):
+                self._swallow(lambda: self.relay.submit("GET", "https://x.test/p", {}, None, timeout=10))
+        t = threading.Thread(target=fetch)
+        t.start()
+        _, _, body = self.req("GET", "/relay/next", headers={"X-MC-Helper": "1"})
+        job = json.loads(body)
+        self.relay.cancel("content")
+        status, _, _ = self.req("POST", f"/relay/progress/{job['id']}", body=b"", headers={"X-MC-Helper": "1", "X-Relay-Received": "42"})
+        self.assertEqual(status, 410)
+        t.join(5)
+        self.relay.reset_cancel()
+
+    @staticmethod
+    def _swallow(fn):
+        try:
+            fn()
+        except Exception:
+            pass
+
 
 class BatchRouteTests(ServerTests):
     def test_next_with_max_returns_job_list_and_parallel_header(self):

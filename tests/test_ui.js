@@ -842,6 +842,18 @@ const tests = {
       assert.ok(posts.some((p) => p.path === '/api/play'));
     });
   },
+  async 'Stop says Stopping… until the current step has stopped'() {
+    await withPage(state({ task: { seq: 2, active: true, label: 'Installing Sodium', done: 1, total: 2, error: null },
+      queue: { count: 0, paused: 'stopped', failed: 0, running: true, stopping: true } }), async (page, posts, setState) => {
+      const btn = page.locator('#dl-stop');
+      await page.getByRole('button', { name: 'Stopping…' }).waitFor({ timeout: 3000 });
+      assert.ok(await btn.isDisabled());
+      setState(state({ task: { seq: 3, active: true, label: 'Importing', done: 1, total: 2, error: null },
+        queue: { count: 1, paused: 'stopped', failed: 0, running: true, stopping: false } }));
+      await page.getByRole('button', { name: '■ Stop' }).waitFor({ timeout: 3000 });  // a new job while paused can be stopped
+      assert.ok(await btn.isEnabled());
+    });
+  },
   async 'paused downloads say so and can be resumed'() {
     await withPage(state({ task: { seq: 1, active: false } }), async (page, posts, setState) => {
       await page.waitForTimeout(600);

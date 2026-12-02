@@ -320,8 +320,9 @@ class Handler(BaseHTTPRequestHandler):
                 received = int(self.headers.get("X-Relay-Received") or 0)
             except ValueError:
                 received = 0
-            self.relay_obj.progress(path.rsplit("/", 1)[1], received)
-            self._send(204)
+            # 410: nobody wants this download any more (Stop) — the extension cancels it
+            wanted = self.relay_obj.progress(path.rsplit("/", 1)[1], received)
+            self._send(204 if wanted else 410)
             return
         if path == "/relay/ping":
             self.relay_obj.heartbeat()

@@ -292,6 +292,49 @@ class LiveQueueTests(unittest.TestCase):
         self.assertLess(self.log.index("A done"), self.log.index("B done"), "A finished first, then B")
         self.assertEqual(self.call("/api/queue")["items"], [])
 
+    def test_stop_shows_paused_and_stopping_straight_away(self):
+        bg = self.mods_api._background
+        gate = self.threading.Event()
+        self.addCleanup(gate.set)
+        def slow(progress):
+            gate.wait(5)  # a step that can't notice the Stop until it ends
+            if relay.RELAY.cancelled("content"):
+                raise relay.RelayError("Stopped")
+        bg("A", slow)
+        self.wait(lambda: self.mods_api._running[0] is not None)
+        self.call("/api/queue/stop")
+        q = self.call("/api/queue")
+        self.assertEqual((q["paused"], q["stopping"]), ("stopped", True), "paused at once, while it finishes the step")
+        gate.set()
+        self.wait(lambda: not self.tasks.TASK["active"])
+        q = self.call("/api/queue")
+        self.assertEqual(([i["label"] for i in q["items"]], q["paused"], q["stopping"]), (["A"], "stopped", False))
+
+    def test_a_job_that_finishes_despite_stop_counts_as_done(self):
+        bg = self.mods_api._background
+        gate = self.threading.Event()
+        self.addCleanup(gate.set)
+        bg("A", lambda progress: gate.wait(5))  # never checks for Stop: it just finishes
+        self.wait(lambda: self.mods_api._running[0] is not None)
+        self.call("/api/queue/stop")
+        gate.set()
+        self.wait(lambda: not self.tasks.TASK["active"])
+        q = self.call("/api/queue")
+        self.assertEqual((q["items"], q["paused"]), ([], None), "nothing left, so nothing is paused")
+
+    def test_paused_queue_with_a_new_job_is_not_stopping(self):
+        bg = self.mods_api._background
+        bg("A", self.job("A"))
+        self.wait(lambda: self.log.count("A step") > 2)
+        self.call("/api/queue/stop")
+        self.wait(lambda: not self.tasks.TASK["active"])
+        gate = self.threading.Event()
+        self.addCleanup(gate.set)
+        bg("Import", lambda progress: gate.wait(5))
+        self.wait(lambda: self.tasks.TASK["active"])
+        self.assertFalse(self.call("/api/queue")["stopping"])
+        gate.set()
+
     def test_moving_a_job_in_front_pauses_the_running_one(self):
         bg = self.mods_api._background
         bg("A", self.job("A"))
@@ -934,7 +977,8 @@ class QueueSurvivesRestartTests(ModsApiTests):
         relay.RELAY.heartbeat()  # Firefox connects: it carries on by itself
         try:
             for _ in range(100):
-                if mods_dir.exists() and len(list(mods_dir.iterdir())) == 2:
+                if mods_dir.exists() and len(list(mods_dir.iterdir())) == 2 \
+                        and not json.loads((self.g / "queue.json").read_text())["items"]:
                     break
                 time.sleep(0.05)
         finally:

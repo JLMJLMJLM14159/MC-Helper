@@ -79,7 +79,7 @@ class ExtensionTests(unittest.TestCase):
         for p in perms:
             self.assertNotRegex(p, r"://[^/]+:\d+/", "Firefox ignores match patterns with ports")
         src = BG.read_text()
-        self.assertEqual(manifest["version"], "0.10.0")
+        self.assertEqual(manifest["version"], "0.11.0")
         for host in ["login.live.com", "piston-data.mojang.com", "resources.download.minecraft.net",
                      "maven.fabricmc.net", "cdn.modrinth.com", "maven.neoforged.net",
                      "maven.minecraftforge.net", "files.minecraftforge.net", "repo1.maven.org",

@@ -83,7 +83,12 @@ async function readWithProgress(res, jobId) {
   const chunks = [];
   let received = 0;
   let last = Date.now();
+  let unwanted = false;  // MC Helper said Stop: cancel the download instead of finishing it
   for (;;) {
+    if (unwanted) {
+      try { await reader.cancel(); } catch (_) { /* already closed */ }
+      throw new Error('Stopped');
+    }
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
@@ -92,7 +97,7 @@ async function readWithProgress(res, jobId) {
       last = Date.now();
       fetch(SERVER + '/relay/progress/' + jobId, {
         method: 'POST', headers: { ...LOCAL, 'X-Relay-Received': String(received) }, cache: 'no-store',
-      }).catch(() => {});
+      }).then((r) => { if (r.status === 410) unwanted = true; }).catch(() => {});
     }
   }
   const out = new Uint8Array(received);

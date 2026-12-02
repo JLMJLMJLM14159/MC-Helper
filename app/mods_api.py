@@ -225,6 +225,7 @@ def _pump() -> None:
             return
         _running[0] = item
         item["stop"] = None
+        item["stopping"] = False
         tasks.TASK["needs_world"] = None
     RUN(lambda: _run(item))
 
@@ -240,7 +241,8 @@ def _run(item: dict) -> None:
             item["work"](progress)
     except Exception as e:  # noqa: BLE001 — a Stop shows up as whatever error the work hit
         error = e
-    stopped = relay.RELAY.cancelled("content")
+    # Finished before the Stop could catch it: that's done, not paused.
+    stopped = relay.RELAY.cancelled("content") and error is not None
     with _qlock:
         why = item.get("stop")  # "moved" (another job went in front), "removed", or None (Stop)
         if stopped:
@@ -250,6 +252,8 @@ def _run(item: dict) -> None:
                 PAUSE["reason"] = "stopped"
         elif item in QUEUE:
             QUEUE.remove(item)
+        if not QUEUE and PAUSE["reason"] == "stopped":
+            PAUSE["reason"] = None  # nothing left to pause
         _running[0] = None
     if stopped:
         tasks.finish(stopped=True)
@@ -290,6 +294,7 @@ def queue_snapshot() -> dict:
         return {"items": [{"id": q["id"], "label": q["label"], "running": q is _running[0],
                            "progress": None if q is _running[0] else q.get("progress")} for q in QUEUE],
                 "paused": PAUSE["reason"],
+                "stopping": bool(_running[0] is not None and _running[0].get("stopping")),
                 "failed": [{"id": f.get("id"), "label": f["label"], "error": f["error"], "can_retry": bool(f.get("spec"))}
                            for f in FAILED]}
 
@@ -385,9 +390,10 @@ def post_queue_stop(query, body):
     with _qlock:
         running = _running[0]
         if running is not None:
+            running["stopping"] = True
             _interrupt(running, None)
-        elif QUEUE:
-            PAUSE["reason"] = "stopped"
+        if running is not None or QUEUE:
+            PAUSE["reason"] = "stopped"  # paused straight away (the page shows "Stopping…" until it has)
     import logbuf
     logbuf.add("helper", "Stop: downloads paused")
     save_queue()
@@ -900,7 +906,8 @@ def post_task_dismiss(query, body):
 def _queue_state() -> dict:
     with _qlock:
         waiting = len(QUEUE) - (1 if _running[0] is not None else 0)
-        return {"count": waiting, "paused": PAUSE["reason"], "failed": len(FAILED), "running": _running[0] is not None}
+        return {"count": waiting, "paused": PAUSE["reason"], "failed": len(FAILED), "running": _running[0] is not None,
+                "stopping": bool(_running[0] is not None and _running[0].get("stopping"))}
 
 
 STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot(), "queue": _queue_state()})

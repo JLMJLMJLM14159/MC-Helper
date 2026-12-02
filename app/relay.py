@@ -296,8 +296,9 @@ class Relay:
         finally:
             self.last_seen = time.time()
 
-    def progress(self, job_id: str, received: int) -> None:
-        """The extension reports bytes received so far for a job still downloading."""
+    def progress(self, job_id: str, received: int) -> bool:
+        """The extension reports bytes received so far for a job still downloading.
+        False if nobody wants that job any more (Stop): the extension then cancels it."""
         self.heartbeat()
         with self._lock:
             slot = self._pending.get(job_id)
@@ -305,6 +306,7 @@ class Relay:
                 slot["picked"] = time.time()  # still moving: restart the stall timer
         if slot is not None and slot["meter"] is not None:
             slot["meter"].update(job_id, received)
+        return slot is not None
 
     def next_jobs(self, wait: float, max_jobs: int) -> list:
         """Long-poll for one job, then take up to max_jobs - 1 more already waiting."""
