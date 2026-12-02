@@ -43,16 +43,31 @@ def _rel(kind: str, loader: str, file: str) -> str:
     return f"{folder}/{name}"
 
 
+# Folders whose files are mods / packs (not settings): files the modpack bundled itself in its
+# overrides (often mods that aren't on Modrinth) count as "from the modpack" there too.
+CONTENT_DIRS = ("mods/", "resourcepacks/", "shaderpacks/", "config/paxi/datapacks/")
+
+
+def _content_overrides(link: dict) -> dict:
+    return {rel: sha for rel, sha in (link.get("overrides") or {}).items() if rel.startswith(CONTENT_DIRS)}
+
+
 def is_locked(pack_dir: Path, kind: str, loader: str, file: str) -> bool:
     link = info(pack_dir)
-    return bool(link) and _rel(kind, loader, file) in link.get("files", {})
+    if not link:
+        return False
+    rel = _rel(kind, loader, file)
+    return rel in (link.get("files") or {}) or rel in _content_overrides(link)
 
 
 def locked_project_ids(pack_dir: Path) -> Set[str]:
     link = info(pack_dir)
-    if not link or not link.get("files"):
+    if not link:
         return set()
-    found = mods._lookup(sorted(set(link["files"].values())))
+    hashes = set((link.get("files") or {}).values()) | set(_content_overrides(link).values())
+    if not hashes:
+        return set()
+    found = mods._lookup(sorted(hashes))
     return {v["project_id"] for v in found.values()}
 
 
@@ -114,19 +129,30 @@ def update(game_dir: Path, folder: str, version_id: str, progress=None) -> dict:
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
-    # 4. Config files: update the ones you haven't changed; keep yours.
+    # 4. Files the modpack bundles (configs, and mods that aren't on Modrinth): update the ones
+    # you haven't changed and keep yours. A bundled mod you turned off stays off.
     old_over = dict(link.get("overrides") or {})
     new_over = {}
     for rel, content in mrpack.override_items(parsed):
         rel = PurePosixPath(rel).as_posix()
         new_over[rel] = hashlib.sha1(content).hexdigest()
         dest = mrpack._target(pack_dir, rel)
+        off = Path(str(dest) + mods.DISABLED)
+        if rel.startswith(CONTENT_DIRS) and not dest.exists() and off.is_file():
+            dest = off
         current = _sha1(dest)
         if current is not None and current != old_over.get(rel) and current != new_over[rel]:
             logbuf.add("helper", f"Kept your changed {rel} (the modpack update has its own version)")
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(content)
+    # Bundled mods the new version dropped go (unless you changed them).
+    for rel, sha in old_over.items():
+        if rel in new_over or not rel.startswith(CONTENT_DIRS):
+            continue
+        for p in (mrpack._target(pack_dir, rel), Path(str(mrpack._target(pack_dir, rel)) + mods.DISABLED)):
+            if p.is_file() and _sha1(p) == sha:
+                p.unlink()
 
     data = _read(pack_dir)
     data.update(mc_version=parsed["mc"], loader=parsed["loader"], loader_version=parsed["loader_version"])

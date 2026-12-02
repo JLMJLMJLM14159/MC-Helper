@@ -45,6 +45,28 @@ class LinkTests(unittest.TestCase):
         self.assertFalse(modpack_link.is_locked(self.d, "mod", "fabric", "journeymap.jar"))
         self.assertEqual(modpack_link.locked_project_ids(self.d), {"sodium", "lith"})
 
+    def test_bundled_mods_not_on_modrinth_are_from_the_modpack(self):
+        v = make_mrpack([entry("mods/sodium-1.jar", b"SO1")], DEPS,
+                        overrides={"mods/custom-mod.jar": "CUSTOM", "mods/old-extra.jar": "OLD", "shaderpacks/pack.zip": "SP",
+                                   "config/c.cfg": "1"})
+        self.mr.add("bp", "Bundled Pack", "bp-1", "bp-1.mrpack", v, kind="modpack")
+        pack = mrpack.install_modpack(self.g, "bp")
+        d = packs.pack_dir(self.g, pack["folder"])
+        self.assertTrue(modpack_link.is_locked(d, "mod", "fabric", "custom-mod.jar"), "bundled mod not on Modrinth")
+        self.assertTrue(modpack_link.is_locked(d, "shader", "fabric", "pack.zip"))
+        (d / "mods" / "mine.jar").write_bytes(b"MINE")
+        self.assertFalse(modpack_link.is_locked(d, "mod", "fabric", "mine.jar"), "your own mods aren't")
+        # turned off; then an update brings a new copy of it and drops another bundled mod
+        (d / "mods" / "custom-mod.jar").rename(d / "mods" / "custom-mod.jar.disabled")
+        v2 = make_mrpack([entry("mods/sodium-1.jar", b"SO1")], DEPS, overrides={"mods/custom-mod.jar": "CUSTOM2", "config/c.cfg": "2"})
+        self.mr.add("bp", "Bundled Pack", "bp-2", "bp-2.mrpack", v2, kind="modpack")
+        modpack_link.update(self.g, pack["folder"], "bp-2")
+        self.assertEqual((d / "mods" / "custom-mod.jar.disabled").read_bytes(), b"CUSTOM2", "updated, and still off")
+        self.assertFalse((d / "mods" / "custom-mod.jar").exists())
+        self.assertFalse((d / "mods" / "old-extra.jar").exists(), "a bundled mod the new version dropped is removed")
+        self.assertFalse((d / "shaderpacks" / "pack.zip").exists())
+        self.assertTrue((d / "mods" / "mine.jar").is_file(), "yours stay")
+
     def test_unlink(self):
         modpack_link.unlink(self.d)
         self.assertIsNone(modpack_link.info(self.d))

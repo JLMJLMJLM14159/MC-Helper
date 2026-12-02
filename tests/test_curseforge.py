@@ -70,6 +70,11 @@ class CurseForgeTests(unittest.TestCase):
         self.assertTrue((d / "shaderpacks" / "complementary.zip").is_file())
         self.assertTrue((d / "resourcepacks" / "faithful.zip").is_file())
         self.assertEqual((d / "config" / "jei.toml").read_text(), "a=1")
+        import modpack_link
+        link = modpack_link.info(d)
+        self.assertEqual((link["title"], link["can_update"]), ("CF Pack", False), "shown as from the modpack; no Update")
+        self.assertTrue(modpack_link.is_locked(d, "mod", "forge", "jei 1.jar"))
+        self.assertTrue(modpack_link.is_locked(d, "resourcepack", "forge", "faithful.zip"))
         self.assertEqual(len([u for u in mods.SUBMIT.calls if "cfwidget" not in u]), 3, "optional files are skipped")
         self.assertIn("https://www.curseforge.com/api/v1/mods/1/files/10/download", mods.SUBMIT.calls, "no CFWidget answer: the website")
 

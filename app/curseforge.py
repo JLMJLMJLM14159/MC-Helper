@@ -4,6 +4,7 @@ CurseForge's own API needs a key, so each file is fetched through the website's
 download address, which redirects to CurseForge's file servers; the file name comes from
 where the redirect ends. Files are sorted by what's inside them: .jar -> mods, zips with
 shaders/ -> shaderpacks, other zips -> resourcepacks (or the data pack folder)."""
+import hashlib
 import io
 import json
 import os
@@ -248,6 +249,7 @@ def install(game_dir: Path, source, progress=None) -> dict:
             total = len(info["files"])
             mods.relay.CONTENT_METER.expect(_prefetch(info["files"], progress))  # so the bar shows "x / y MB"
             got = []  # (path, file) downloaded so far, kept if this stops part-way
+            link_files, link_overrides = {}, {}  # what came with the modpack (shown as "From the modpack")
             missing = []  # files CurseForge wouldn't give us: the rest of the pack is still made
             for i, f in enumerate(info["files"], start=1):
                 try:
@@ -261,19 +263,27 @@ def install(game_dir: Path, source, progress=None) -> dict:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
                 got.append((dest, f))
+                link_files[dest.relative_to(pack_dir).as_posix()] = hashlib.sha1(data).hexdigest()
                 if progress:
                     progress(f"Downloaded {fname}", i, total)
             for n in info["overrides"]:
                 dest = pack_dir.joinpath(*PurePosixPath(n[len(info["prefix"]):]).parts)
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                sha = hashlib.sha1()
                 with z.open(n) as src, open(dest, "wb") as out:
-                    shutil.copyfileobj(src, out, 1024 * 1024)
+                    for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                        sha.update(chunk)
+                        out.write(chunk)
+                link_overrides[n[len(info["prefix"]):]] = sha.hexdigest()
             (pack_dir / "mods").mkdir(exist_ok=True)
             folder = packs._unique_folder(game_dir, name)
             packs._write(pack_dir, {"name": name, "mc_version": info["mc"], "loader": info["loader"],
                                     "loader_version": info["loader_version"],
                                     "created": datetime.now().isoformat(timespec="seconds"),
                                     "source": {"curseforge": True, "version": info["version"]},
+                                    # (no project id: it can't be updated, but its files are locked like a Modrinth modpack's)
+                                    "modpack": {"project_id": None, "version_id": None, "version_number": info["version"],
+                                                "title": info["name"], "files": link_files, "overrides": link_overrides},
                                     **({"curseforge_missing": missing} if missing else {})})
             if missing and len(missing) == total and total:
                 raise mods.ModError("CurseForge wouldn't give any of this modpack's files: " + missing[0]["why"])
