@@ -94,7 +94,8 @@ SWITCHES = ("mojang_relay", "minimize_on_launch", "direct")  # on/off settings k
 
 def _settings() -> dict:
     cfg = config.load_config()
-    return dict({"parallel": relay.parallel()}, **{k: bool(cfg.get(k)) for k in SWITCHES})
+    return dict({"parallel": relay.parallel(), "has_github_token": bool(cfg.get("github_token"))},
+                **{k: bool(cfg.get(k)) for k in SWITCHES})
 
 
 @api("GET", "/api/settings")
@@ -420,6 +421,49 @@ def post_self_update(query, stream, length):
     if RESTART_HOOK:
         RESTART_HOOK[0]()
     return 200, {"updated": count, "restarting": bool(RESTART_HOOK)}
+
+
+def _busy() -> bool:
+    import game
+    import tasks
+    return bool(game.STATE.get("busy") or game.STATE.get("running") or tasks.TASK.get("active"))
+
+
+@api("POST", "/api/update/check")
+def post_update_check(query, body):
+    import github_update
+    try:
+        return 200, github_update.check()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+
+
+@api("POST", "/api/update/github")
+def post_update_github(query, body):
+    """Update from the GitHub repository, then restart."""
+    import github_update
+    if _busy():
+        return 409, {"error": "Wait for Minecraft / downloads to finish, then update"}
+    try:
+        r = github_update.download_and_apply(config.ROOT)
+    except (ValueError, zipfile.BadZipFile) as e:
+        return 400, {"error": str(e) if not isinstance(e, zipfile.BadZipFile) else "GitHub sent something that isn't a zip"}
+    logbuf.add("helper", f"Updated MC Helper from GitHub to {r['version']} ({r['updated']} files) — restarting")
+    if RESTART_HOOK:
+        RESTART_HOOK[0]()
+    return 200, dict(r, restarting=bool(RESTART_HOOK))
+
+
+@api("POST", "/api/update/token")
+def post_update_token(query, body):
+    """Save (or clear) the read-only GitHub token, only in this PC's config.json."""
+    cfg = config.load_config()
+    token = str(body.get("token") or "").strip()
+    if token and (len(token) > 300 or any(c.isspace() for c in token)):
+        return 400, {"error": "That doesn't look like a GitHub token"}
+    cfg["github_token"] = token or None
+    config.save_config(cfg)
+    return 200, {"has_token": bool(token)}
 
 
 RESTART_HOOK: list = []

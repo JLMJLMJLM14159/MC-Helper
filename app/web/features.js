@@ -1326,14 +1326,7 @@ const updateInput = filePicker('.zip', async (f) => {
     try { data = await res.json(); } catch (_) {}
     if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
     note.textContent = `Updated ${data.updated} files — restarting…`;
-    // Wait for MC Helper to come back, then load the new page.
-    const started = Date.now();
-    await new Promise((r) => setTimeout(r, 1500));
-    for (;;) {
-      try { await call('GET', '/api/state'); location.reload(); return; } catch (_) { /* still restarting */ }
-      if (Date.now() - started > 60000) { note.textContent = 'MC Helper didn\'t come back — start it again with start.bat.'; return; }
-      await new Promise((r) => setTimeout(r, 1000));
-    }
+    await reloadWhenBack(note);
   } catch (e) { note.textContent = e.message; }
 });
 document.body.append(updateInput);
@@ -1341,3 +1334,58 @@ $('self-update').addEventListener('click', () => {
   if (confirm('Update MC Helper from a new mc-helper.zip? Your modpacks, worlds, settings and sign-in stay. '
     + 'MC Helper restarts afterwards. (The Firefox extension is updated separately.)')) updateInput.click();
 });
+
+// Wait for MC Helper to restart after an update, then load the new page.
+async function reloadWhenBack(note) {
+  const started = Date.now();
+  await new Promise((r) => setTimeout(r, 1500));
+  for (;;) {
+    try { await call('GET', '/api/state'); location.reload(); return; } catch (_) { /* still restarting */ }
+    if (Date.now() - started > 60000) { note.textContent = 'MC Helper didn\'t come back — start it again with start.bat.'; return; }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+// ---------- update from GitHub ----------
+async function checkGithub() {
+  const box = $('gh-update-box');
+  box.hidden = false;
+  box.replaceChildren(el('span', { class: 'muted' }, 'Checking GitHub…'));
+  let r;
+  try { r = await call('POST', '/api/update/check'); } catch (e) { box.replaceChildren(el('span', { class: 'fit-note' }, e.message)); return; }
+  if (r.error) {
+    const input = el('input', { type: 'password', placeholder: 'GitHub token (read-only)', autocomplete: 'off', style: 'min-width: 0; flex: 1;' });
+    const save = el('button', {}, 'Save token');
+    save.addEventListener('click', async () => {
+      try { await call('POST', '/api/update/token', { token: input.value }); checkGithub(); } catch (e) { box.append(el('div', { class: 'fit-note' }, e.message)); }
+    });
+    box.replaceChildren(el('div', { class: 'fit-note warn', style: 'margin-bottom: 6px;' }, r.error),
+      r.private ? el('div', { class: 'row' }, input, save) : '',
+      r.private ? el('div', { class: 'muted', style: 'font-size: 12px; margin-top: 4px;' },
+        'Make one on GitHub: Settings → Developer settings → Fine-grained tokens, for just this repository, '
+        + 'with "Contents: Read-only". It\'s kept only on this PC.') : '');
+    return;
+  }
+  const l = r.latest;
+  const when = l.date ? fmtDate(l.date) : '';
+  if (r.up_to_date) {
+    box.replaceChildren(el('span', { class: 'muted' }, `Up to date (${l.short}${when ? ', ' + when : ''}).`));
+    return;
+  }
+  const go = el('button', { class: 'primary' }, 'Update now');
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    const note = $('self-update-note');
+    note.textContent = 'Downloading the update from GitHub…';
+    try {
+      const u = await call('POST', '/api/update/github');
+      note.textContent = `Updated to ${u.version} (${u.updated} files) — restarting…`;
+      await reloadWhenBack(note);
+    } catch (e) { note.textContent = e.message; go.disabled = false; }
+  });
+  box.replaceChildren(el('div', {}, el('b', {}, 'New version: '), `${l.message} (${l.short}${when ? ', ' + when : ''})`),
+    el('div', { class: 'muted', style: 'font-size: 12px; margin: 2px 0 6px;' },
+      r.current ? `You have ${r.current.slice(0, 7)}.` : "This copy doesn't know its version yet."),
+    el('div', { class: 'row' }, go));
+}
+$('gh-update').addEventListener('click', checkGithub);

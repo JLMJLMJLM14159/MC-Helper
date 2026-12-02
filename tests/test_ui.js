@@ -954,7 +954,7 @@ const tests = {
       const got = [];
       await page.route('**/api/self-update', (r) => { got.push(r.request().postDataBuffer().toString()); return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ updated: 65, restarting: true }) }); });
       const input = page.locator('input[type=file][accept=".zip"]');
-      await page.getByRole('button', { name: 'Update MC Helper…' }).click();
+      await page.getByRole('button', { name: 'or from a zip…' }).click();
       assert.ok((await page.evaluate(() => window.__confirms)).some((c) => c.includes('modpacks, worlds, settings')));
       await input.setInputFiles({ name: 'mc-helper.zip', mimeType: 'application/zip', buffer: Buffer.from('PK zip') });
       await page.getByText('Updated 65 files — restarting…').waitFor({ timeout: 3000 });
@@ -1056,6 +1056,26 @@ const tests = {
       await page.getByLabel('Walk').check();
       assert.ok(await page.evaluate(() => window.mchBox.walk));
       assert.ok(posts.some((p) => p.path === '/api/log/page' && p.body.text.includes('WebGL')), 'the reason goes to the Log tab');
+    });
+  },
+  async 'update from GitHub: private repo asks for a token, then updates and reloads'() {
+    await withPage(state(), async (page, posts) => {
+      let hasToken = false;
+      await page.route('**/api/update/check', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(hasToken
+        ? { latest: { sha: 'abc1234ffff', short: 'abc1234', message: 'feat: something new', date: '2026-12-02T10:00:00Z' }, current: '0000000aaaa', up_to_date: false }
+        : { error: 'The repository is private, so GitHub won\'t give it out. Make it public on GitHub, or paste a read-only GitHub token below.', private: true }) }));
+      await page.route('**/api/update/token', (r) => { hasToken = true; return r.fulfill({ contentType: 'application/json', body: '{"has_token": true}' }); });
+      await page.route('**/api/update/github', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ updated: 70, version: 'abc1234', restarting: true }) }));
+      await page.getByRole('button', { name: 'Check for updates' }).click();
+      await page.getByText('The repository is private').waitFor({ timeout: 3000 });
+      await page.getByPlaceholder('GitHub token (read-only)').fill('github_pat_x');
+      await page.getByRole('button', { name: 'Save token' }).click();
+      await page.getByText('New version:').waitFor({ timeout: 3000 });
+      await page.getByText('feat: something new (abc1234').waitFor({ timeout: 2000 });
+      await page.getByText('You have 0000000.').waitFor({ timeout: 2000 });
+      await page.getByRole('button', { name: 'Update now' }).click();
+      await page.getByText('Updated to abc1234 (70 files) — restarting…').waitFor({ timeout: 3000 });
+      await page.waitForEvent('load', { timeout: 6000 });
     });
   },
   async 'errors are shown'() {

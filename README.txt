@@ -210,6 +210,7 @@ A key only works for that one Minecraft account, so passing it on to a
 friend doesn't work. You can't take a key back once sent - if you need to,
 run "owner-tools.bat setup --replace" and share a new zip; every old key
 stops working.
+owner-tools.bat only runs while MC Helper is signed in with the owner's account.
 Limits: this stops casual sharing, not someone who edits the Python code.
 MC Helper includes PortableMC (GPL licence), so the people you give it to
 are legally allowed to change it and pass it on.
@@ -230,10 +231,13 @@ GOOD TO KNOW
 - Pack tab -> "Use performance options" fills tuned Java options (can smooth
   out stutter; doesn't make start-up faster).
 - Keyboard: Esc = Back, / = search box.
-- Updating MC Helper: Settings -> "Update MC Helper..." and pick the new
-  mc-helper.zip. It copies the new files in (your modpacks, worlds, settings,
-  sign-in and access-key lock stay) and restarts. The Firefox extension is
-  updated separately.
+- Updating MC Helper: Settings -> "Check for updates" asks GitHub for the
+  newest version and "Update now" copies it in and restarts (your modpacks,
+  worlds, settings, sign-in and access-key lock stay). While the repository is
+  private, paste a read-only GitHub token once (GitHub: Settings -> Developer
+  settings -> Fine-grained tokens, this repository only, "Contents: Read-only");
+  it's kept only in this PC's config.json. "or from a zip..." still works with
+  a mc-helper.zip. The Firefox extension is updated separately.
 - Your sign-in is good for a while; if it says "Sign-in expired", sign in again.
 - "Switch account / sign in again" (top left) lists every account you've signed
   in with: pick one and MC Helper refreshes its sign-in through Firefox (no

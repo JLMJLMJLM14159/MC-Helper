@@ -307,9 +307,11 @@
       <label class="switch-row"><input type="checkbox" id="set-direct"> Direct connection
         <span class="muted">(don't use Firefox or the VPN: for networks that aren't blocked, or without the extension)</span></label>
       <div class="row" style="margin-top: 10px; font-size: 13px;">
-        <button id="self-update" title="Pick the new mc-helper.zip: MC Helper copies it in and restarts. Your modpacks, worlds and settings stay.">Update MC Helper…</button>
-        <span id="self-update-note" class="muted"></span>
+        <button id="gh-update" title="Get the newest MC Helper from GitHub. Your modpacks, worlds and settings stay.">Check for updates</button>
+        <button id="self-update" class="link" title="Pick a mc-helper.zip instead">or from a zip…</button>
       </div>
+      <div id="gh-update-box" hidden style="font-size: 13px; margin-top: 6px;"></div>
+      <span id="self-update-note" class="muted" style="font-size: 13px;"></span>
     </section>
   </aside>
   <section id="content" class="card">

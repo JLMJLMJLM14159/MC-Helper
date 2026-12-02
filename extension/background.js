@@ -47,6 +47,9 @@ const ALLOWED_HOSTS = [
   'edge.forgecdn.net',
   // CurseForge file names when the website's bot check turns the VPN away.
   'api.cfwidget.com',
+  // Updating MC Helper from its GitHub repository.
+  'api.github.com',
+  'codeload.github.com',
 ];
 
 // Headers fetch() won't let us set (or that we shouldn't forward).
