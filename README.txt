@@ -132,6 +132,13 @@ MODS
   and keeps icons in game\icon-cache. Only the update check asks Modrinth
   each time ("Checking for updates..." until it's done).
 - Search has a category menu (Optimization, Adventure, 16x ...).
+- CurseForge: Settings -> "Search on: CurseForge". Searching then opens
+  CurseForge's own search in a new tab (filtered to your modpack's version and
+  loader). Copy the address of what you want, paste it under "Browse
+  CurseForge" and click Look up: MC Helper picks the right file for your pack
+  (via CFWidget) and Install downloads it from CurseForge's file servers.
+  Works for mods, resource packs, shaders, data packs and modpacks. CurseForge
+  doesn't say which other mods a mod needs - check its page.
 - If Minecraft crashes, the left column shows what the crash report says and
   which mod it names, with a button to turn that mod off.
 

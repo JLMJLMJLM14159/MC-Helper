@@ -941,11 +941,16 @@ async function loadElsewhere() {
 
 $('play-elsewhere').addEventListener('click', () => openElsewhere('/api/elsewhere/play'));
 
+let searchSource = null;  // 'modrinth' or 'curseforge' (Settings → Search on)
 function showSettings(st) {
   $('parallel').value = st.parallel;
   $('set-mojang-relay').checked = !!st.mojang_relay;
   $('set-minimize').checked = !!st.minimize_on_launch;
   $('set-direct').checked = !!st.direct;
+  const was = searchSource;
+  searchSource = st.search_source === 'curseforge' ? 'curseforge' : 'modrinth';
+  $('set-source').value = searchSource;
+  if (was !== searchSource && was !== null && $('browse-area') && !$('browse-area').hidden) search(1);
 }
 async function loadParallel() {
   try { showSettings(await call('GET', '/api/settings')); } catch (_) {}
@@ -1374,3 +1379,89 @@ async function checkGithub() {
     el('div', { class: 'row' }, go));
 }
 $('gh-update').addEventListener('click', checkGithub);
+
+$('set-source').addEventListener('change', async () => {
+  try { showSettings(await call('POST', '/api/settings', { search_source: $('set-source').value })); } catch (e) { showError(e.message); }
+});
+
+// ---------- CurseForge (no API key): search on their site, paste the link here ----------
+const CF_CLASS = { mod: 'mc-mods', resourcepack: 'texture-packs', shader: 'shaders', datapack: 'data-packs', modpack: 'modpacks' };
+const CF_FLAVOR = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
+const KIND_WORDS = { mod: 'mod', resourcepack: 'resource pack', shader: 'shader', datapack: 'data pack', modpack: 'modpack' };
+
+function curseSearchUrl(k, q) {
+  const p = new URLSearchParams({ page: '1', pageSize: '20', sortBy: q ? 'relevancy' : 'popularity', class: CF_CLASS[k] || 'mc-mods' });
+  if (state.pack && k !== 'modpack') p.set('version', state.pack.mc_version);
+  if (state.pack && k === 'mod' && CF_FLAVOR[state.pack.loader]) p.set('gameFlavorsIds', String(CF_FLAVOR[state.pack.loader]));
+  if (q) p.set('search', q);
+  return `https://www.curseforge.com/minecraft/search?${p}`;
+}
+
+function openCurseSearch() {
+  window.open(curseSearchUrl(kind, $('q').value.trim()), '_blank', 'noopener');
+}
+
+function showModrinthBrowse() {
+  $('cf-box').hidden = true;
+  $('browse-title').textContent = 'Browse Modrinth';
+  for (const id of ['sort', 'category', 'results', 'results-note', 'pager']) $(id).hidden = false;
+  $('q').placeholder = $('q').placeholder.replace('Search CurseForge', 'Search Modrinth');
+}
+
+function renderCurse(k) {
+  $('browse-title').textContent = 'Browse CurseForge';
+  for (const id of ['sort', 'category', 'results', 'results-note', 'pager']) $(id).hidden = true;
+  const pack = state.pack;
+  $('q').placeholder = `Search CurseForge for a ${KIND_WORDS[k]}` + (pack && k !== 'modpack' ? ` (${pack.mc_version}${k === 'mod' ? ' · ' + (LOADER_LABELS[pack.loader] || pack.loader) : ''})` : '') + ' — opens CurseForge';
+  const box = $('cf-box');
+  if (box.dataset.kind === k && !box.hidden) return;
+  box.dataset.kind = k;
+  box.hidden = false;
+  const link = el('input', { id: 'cf-link', type: 'text', placeholder: 'https://www.curseforge.com/minecraft/' + CF_CLASS[k] + '/…' });
+  const look = el('button', { class: 'primary' }, 'Look up');
+  const out = el('div', { id: 'cf-result', style: 'margin-top: 10px;' });
+  look.addEventListener('click', () => curseLookup(link.value, k, out));
+  link.addEventListener('keydown', (e) => { if (e.key === 'Enter') look.click(); });
+  link.addEventListener('paste', () => setTimeout(() => look.click(), 0));
+  box.replaceChildren(el('div', { class: 'banner', style: 'margin-top: 10px;' },
+    el('p', { style: 'margin: 0 0 6px;' }, el('b', {}, '1. '), 'Search above (or ',
+      el('button', { class: 'link', onclick: () => window.open(curseSearchUrl(k, ''), '_blank', 'noopener') }, 'browse popular ' + KIND_WORDS[k] + 's'),
+      ') — CurseForge opens in a new tab, already filtered for this modpack.'),
+    el('p', { style: 'margin: 0 0 6px;' }, el('b', {}, '2. '), 'Copy the address of the page you want and paste it here:'),
+    el('div', { class: 'row' }, link, look)), out);
+}
+
+async function curseLookup(text, k, out) {
+  if (!text.trim()) return;
+  out.replaceChildren(el('p', { class: 'muted' }, 'Looking it up…'));
+  let r;
+  try { r = await call('GET', `/api/cf/lookup?link=${encodeURIComponent(text.trim())}&kind=${k}`); }
+  catch (e) { out.replaceChildren(el('p', { class: 'fit-note' }, e.message)); return; }
+  const pack = r.pack || {};
+  const forWhat = r.kind === 'modpack' ? 'a new modpack'
+    : `${pack.name} (Minecraft ${pack.mc_version}${r.kind === 'mod' ? ' · ' + (LOADER_LABELS[pack.loader] || pack.loader) : ''})`;
+  const sel = el('select', { 'aria-label': 'File' }, ...r.files.map((f) => el('option', { value: String(f.id) },
+    `${f.name}${f.type && f.type !== 'release' ? ' (' + f.type + ')' : ''} · ${fmtDate(f.date)}`)));
+  if (r.best) sel.value = String(r.best.id);
+  const install = el('button', { class: 'primary' }, 'Install');
+  install.disabled = !r.files.length;
+  install.addEventListener('click', async () => {
+    const f = r.files.find((x) => String(x.id) === sel.value);
+    if (!f) return;
+    install.disabled = true;
+    const res = await contentAction('POST', '/api/cf/install', { kind: r.kind, project_id: r.id, file_id: f.id, name: f.name, title: r.title });
+    install.textContent = res && res.queued ? `Queued (#${res.position})` : res ? 'Installing…' : 'Install';
+  });
+  out.replaceChildren(el('div', { class: 'mod cf-card', style: 'display: flex; gap: 12px; align-items: flex-start;' },
+    r.icon ? el('img', { src: r.icon, alt: '', style: 'width: 48px; height: 48px; border-radius: 8px;' }) : el('div', { class: 'ph' }),
+    el('div', { class: 'grow' },
+      el('div', { class: 'title' }, r.title, ' ', el('span', { class: 'chip' }, KIND_WORDS[r.kind] || r.kind)),
+      el('div', { class: 'sub' }, r.summary),
+      r.url && safeUrl(r.url) ? el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', style: 'font-size: 13px;' }, 'Open on CurseForge') : null,
+      r.files.length
+        ? el('div', { style: 'margin-top: 8px;' }, el('div', { class: 'muted', style: 'font-size: 13px;' }, `File for ${forWhat}:`),
+          el('div', { class: 'row', style: 'margin-top: 4px;' }, sel, install))
+        : el('p', { class: 'fit-note' }, `No file of this ${KIND_WORDS[r.kind] || 'project'} is for ${forWhat}.`),
+      r.kind === 'mod' ? el('p', { class: 'muted', style: 'font-size: 12px; margin: 6px 0 0;' },
+        "CurseForge doesn't tell MC Helper which other mods this one needs — check its page for required mods.") : null)));
+}

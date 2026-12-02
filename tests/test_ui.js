@@ -1101,6 +1101,33 @@ const tests = {
       assert.strictEqual(await page.getByRole('button', { name: 'Retry Old import' }).count(), 0, "can't be retried: no button");
     });
   },
+  async 'CurseForge mode: search opens CurseForge, paste a link, install the right file'() {
+    await withPage(state(), async (page, posts) => {
+      await page.route('**/api/settings', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ parallel: 16, search_source: 'curseforge' }) }));
+      await page.route('**/api/cf/lookup**', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({
+        id: 238222, title: 'Just Enough Items (JEI)', summary: 'View Items and Recipes', icon: null, url: 'https://www.curseforge.com/minecraft/mc-mods/jei',
+        kind: 'mod', pack: { name: 'Survival+', mc_version: '1.21.1', loader: 'fabric' },
+        best: { id: 2, name: 'jei-1.21.1-fabric-19.64.jar', type: 'release' },
+        files: [{ id: 1, name: 'jei-1.21.1-fabric-19.65.jar', type: 'beta', date: '2026-11-01T00:00:00Z' },
+          { id: 2, name: 'jei-1.21.1-fabric-19.64.jar', type: 'release', date: '2026-10-01T00:00:00Z' }] }) }));
+      await page.reload();
+      await page.getByRole('heading', { name: 'Browse CurseForge' }).waitFor({ timeout: 4000 });
+      assert.ok(await page.locator('#results').isHidden(), 'no Modrinth results');
+      await page.locator('#q').fill('jei');
+      await page.locator('#q').press('Enter');
+      const opened = await page.evaluate(() => window.__opened);
+      assert.ok(opened.some((u) => /curseforge\.com\/minecraft\/search\?.*class=mc-mods.*version=1\.21\.1.*gameFlavorsIds=4.*search=jei/.test(String(u))), opened.join(' '));
+      await page.locator('#cf-link').fill('https://www.curseforge.com/minecraft/mc-mods/jei');
+      await page.getByRole('button', { name: 'Look up' }).click();
+      await page.getByText('Just Enough Items (JEI)').waitFor({ timeout: 3000 });
+      await page.getByText('File for Survival+ (Minecraft 1.21.1 · Fabric):').waitFor({ timeout: 2000 });
+      assert.strictEqual(await page.locator('#cf-result select').inputValue(), '2', 'the newest release is picked');
+      await page.locator('#cf-result').getByRole('button', { name: 'Install' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/cf/install').body,
+        { kind: 'mod', project_id: 238222, file_id: 2, name: 'jei-1.21.1-fabric-19.64.jar', title: 'Just Enough Items (JEI)' });
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

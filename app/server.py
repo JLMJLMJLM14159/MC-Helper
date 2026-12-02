@@ -94,7 +94,8 @@ SWITCHES = ("mojang_relay", "minimize_on_launch", "direct")  # on/off settings k
 
 def _settings() -> dict:
     cfg = config.load_config()
-    return dict({"parallel": relay.parallel(), "has_github_token": bool(cfg.get("github_token"))},
+    return dict({"parallel": relay.parallel(), "has_github_token": bool(cfg.get("github_token")),
+                 "search_source": "curseforge" if cfg.get("search_source") == "curseforge" else "modrinth"},
                 **{k: bool(cfg.get(k)) for k in SWITCHES})
 
 
@@ -113,6 +114,8 @@ def post_settings(query, body):
         for k in SWITCHES:
             if k in body:
                 cfg[k] = bool(body[k])
+        if "search_source" in body:
+            cfg["search_source"] = "curseforge" if body["search_source"] == "curseforge" else "modrinth"
         config.save_config(cfg)
         if "direct" in body and relay.RELAY.direct != cfg["direct"]:
             relay.RELAY.direct = cfg["direct"]

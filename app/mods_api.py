@@ -654,6 +654,88 @@ def _job_modpack(a):
     return work, None, None
 
 
+# ---- CurseForge (no API key): look up a pasted link, install the right file ----
+
+@api("GET", "/api/cf/search-url")
+@_guarded
+def get_cf_search_url(query, body):
+    import cf_search
+    kind = str(query.get("kind") or "mod")
+    sel = packs_api.selected()
+    pack = sel[1] if sel else {}
+    return {"url": cf_search.search_url(kind, str(query.get("q") or ""), pack.get("mc_version"), pack.get("loader"))}
+
+
+@api("GET", "/api/cf/lookup")
+@_guarded
+def get_cf_lookup(query, body):
+    import cf_search
+    info = cf_search.lookup(str(query.get("link") or ""))
+    sel = packs_api.selected()
+    pack = sel[1] if sel else {}
+    kind = info["kind"] or str(query.get("kind") or "mod")
+    if kind != "modpack" and not pack:
+        raise ValueError(packs_api.NO_PACK)
+    best = cf_search.best_file(info, kind, pack.get("mc_version", ""), pack.get("loader", ""))
+    others = [f for f in info["files"] if kind == "modpack"
+              or cf_search.fits(f, kind, pack.get("mc_version", ""), pack.get("loader", ""))][:15]
+    return dict(info, kind=kind, best=best, files=others,
+                pack={"name": pack.get("name"), "mc_version": pack.get("mc_version"), "loader": pack.get("loader")})
+
+
+@api("POST", "/api/cf/install")
+def post_cf_install(query, body):
+    kind = str(body.get("kind") or "mod")
+    if kind not in mods.KIND_FOLDERS and kind != "modpack":
+        return 400, {"error": f"Unknown kind: {kind}"}
+    try:
+        f = {"id": int(body["file_id"]), "name": str(body["name"])}
+        project = int(body["project_id"])
+    except (KeyError, TypeError, ValueError):
+        return 400, {"error": "Look the CurseForge link up first"}
+    title = str(body.get("title") or f["name"])[:80]
+    if kind == "modpack":
+        return queue_job(f"Install the CurseForge modpack {title}", "cf_install", {"kind": kind, "project": project, "file": f})
+    try:
+        folder = _selected_folder()
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    return queue_job(f"Install {title} (CurseForge) into {_pack_name()}", "cf_install",
+                     {"kind": kind, "project": project, "file": f, "folder": folder})
+
+
+@job_kind("cf_install")
+def _job_cf_install(a):
+    def work(progress):
+        import cf_search
+        import os
+        name = os.path.basename(a["file"]["name"])
+        if not name or name in (".", "..") or os.path.splitext(name)[1].lower() not in (".jar", ".zip"):
+            raise mods.ModError(f"Refusing an odd file name from CurseForge: {name!r}")
+        if progress:
+            progress(f"Downloading {name}", 0, 1)
+        data = cf_search.download(a["project"], a["file"])
+        if a["kind"] == "modpack":
+            import curseforge
+            pack = curseforge.install_any(packs_api.GAME_DIR, data, progress=progress)
+            packs_api.select(pack["folder"])
+            if pack.get("missing"):
+                raise mods.ModError(curseforge.missing_message(pack))
+            return
+        pack_dir, p = _pack_at(a["folder"])
+        kind = a["kind"]
+        folder = pack_dir / ("mods" if kind == "mod" else mods._kind_folder(kind, p["loader"]))
+        if kind == "datapack" and p["loader"] != "vanilla":  # loaded into every world by Paxi
+            pid = mods._project_id("paxi")
+            if pid and pid not in mods._installed_project_ids(pack_dir / "mods"):
+                mods.install(pack_dir / "mods", pid, mc_version=p["mc_version"], loader=p["loader"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+        if progress:
+            progress(f"Installed {name}", 1, 1)
+    return work, None, None
+
+
 @api("POST", "/api/open-folder")
 @_guarded
 def post_open_folder(query, body):

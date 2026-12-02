@@ -304,6 +304,8 @@
       <label class="switch-row"><input type="checkbox" id="set-mojang-relay"> In-game Mojang through Firefox
         <span class="muted">(skins, capes, joining servers)</span></label>
       <label class="switch-row"><input type="checkbox" id="set-minimize"> Minimise Firefox when the game starts</label>
+      <label class="switch-row">Search on <select id="set-source" aria-label="Search on">
+        <option value="modrinth">Modrinth</option><option value="curseforge">CurseForge</option></select></label>
       <label class="switch-row"><input type="checkbox" id="set-direct"> Direct connection
         <span class="muted">(don't use Firefox or the VPN: for networks that aren't blocked, or without the extension)</span></label>
       <div class="row" style="margin-top: 10px; font-size: 13px;">
@@ -410,7 +412,7 @@
     <ul id="mods"></ul>
     <p id="mods-note" class="muted"></p>
 
-    <h2 style="margin-top: 18px;">Browse Modrinth</h2>
+    <h2 id="browse-title" style="margin-top: 18px;">Browse Modrinth</h2>
     <div class="row">
       <input id="q" type="text" placeholder="Search Modrinth…">
       <select id="sort" aria-label="Sort">
@@ -422,6 +424,7 @@
       <select id="category" aria-label="Category"><option value="">All categories</option></select>
       <button id="search-btn">Search</button>
     </div>
+    <div id="cf-box" hidden></div>
     <ul id="results" style="margin-top: 10px;"></ul>
     <p id="results-note" class="muted"></p>
     <nav id="pager" class="row" aria-label="Pages"></nav>
@@ -497,7 +500,7 @@ function icon(url) {
 function render() {
   const pack = state.pack;
   $('play').textContent = pack ? `▶ Play ${pack.name}` : '▶ Play';
-  $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
+  if (typeof searchSource === 'undefined' || searchSource !== 'curseforge') $('q').placeholder = kind === 'modpack' ? 'Search Modrinth modpacks (Fabric, NeoForge, Forge) — empty = most popular' : pack ? `Search Modrinth (${kind === 'mod' ? LOADER_NAMES[pack.loader] + ', ' : ''}${pack.mc_version}) — empty = most popular` : 'Create a modpack to add mods';
   document.querySelector('[role=tab][data-kind=mod]').hidden = isVanilla();
   $('no-pack').hidden = !!pack || kind === 'modpack';
   $('choose-pack-name').textContent = pack ? pack.name : 'No modpack yet';
@@ -979,6 +982,8 @@ function renderPager(current, pages) {
 }
 
 async function search(p = 1) {
+  if (typeof searchSource !== 'undefined' && searchSource === 'curseforge') { renderCurse(kind); return; }
+  showModrinthBrowse();
   if (!state.pack && kind !== 'modpack') return;
   page = p;
   const k = kind;
@@ -1026,7 +1031,11 @@ async function search(p = 1) {
   }
 }
 
-function newSearch() { query = $('q').value.trim(); search(1); }
+function newSearch() {
+  query = $('q').value.trim();
+  if (typeof searchSource !== 'undefined' && searchSource === 'curseforge') { openCurseSearch(); return; }
+  search(1);
+}
 $('search-btn').addEventListener('click', newSearch);
 $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') newSearch(); });
 $('sort').addEventListener('change', () => search(1));
