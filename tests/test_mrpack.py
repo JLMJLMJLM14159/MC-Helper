@@ -194,7 +194,10 @@ class FinalReviewMrpackTests(unittest.TestCase):
         self.assertTrue(store.has(hashlib.sha1(b"A").hexdigest()), "a.jar kept for next time")
         self.mr.files["https://cdn.modrinth.com/data/b.jar"] = b"B"
         del self.mr.files["https://cdn.modrinth.com/data/a.jar"]  # only b.jar needs downloading now
+        mods.relay.CONTENT_METER.begin(0)  # (the fake Modrinth counts downloads on the meter)
         pack = mrpack.install_modpack(self.g, "pk")
+        bar = mods.relay.CONTENT_METER.snapshot()
+        self.assertEqual(bar["done"], bar["total"], "the saved a.jar counts as done, so the bar ends full")
         d = packs.pack_dir(self.g, pack["folder"])
         self.assertEqual((d / "mods" / "a.jar").read_bytes(), b"A")
 

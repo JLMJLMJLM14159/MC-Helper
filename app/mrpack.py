@@ -151,6 +151,7 @@ def fetch_file(f: dict) -> bytes:
     import store
     cached = store.pop_bytes((f.get("hashes") or {}).get("sha1"))
     if cached is not None:
+        mods.relay.CONTENT_METER.finish(f"saved-{id(cached)}", len(cached))  # it's in the total: count it as done
         return cached
     urls = f.get("downloads") or []
     if not urls:

@@ -854,6 +854,47 @@ const tests = {
       assert.ok(await btn.isEnabled());
     });
   },
+  async 'live: the installed list, search buttons and packs update while downloading'() {
+    await withPage(state({ changes: { seq: 10, recent: [] } }), async (page, posts, setState) => {
+      await page.locator('#mods li', { hasText: 'Sodium' }).waitFor({ timeout: 3000 });
+      await page.locator('#results li', { hasText: 'Iris Shaders' }).waitFor({ timeout: 3000 });
+      let packsAsked = 0;
+      page.on('request', (r) => { if (r.url().endsWith('/api/packs')) packsAsked++; });
+      // A mod lands on disk while the queue is still busy: it shows straight away, from disk.
+      await page.route('**/api/installed?kind=mod&local=1', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [
+        { file: 'sodium-1.jar', title: 'Sodium', project_id: 'AANobbMI', update: null },
+        { file: 'iris.jar', title: 'Iris Shaders', project_id: 'P1', update: null }] }) }));
+      setState(state({ task: { seq: 2, active: true, label: 'Installing Iris', done: 1, total: 3 },
+        changes: { seq: 12, recent: [[11, 'queue'], [12, 'content']] } }));
+      await page.locator('#mods li', { hasText: 'Iris Shaders' }).waitFor({ timeout: 3000 });
+      assert.ok(await page.locator('#mods li', { hasText: 'Sodium' }).getByText('Update available').isVisible(),
+        "Sodium keeps the update badge from the last full check");
+      const btn = page.locator('#results li', { hasText: 'Iris Shaders' }).locator('.install-btn');
+      await page.waitForFunction(() => document.querySelector('#results .install-btn').textContent === 'Installed', null, { timeout: 3000 });
+      assert.ok(await btn.isDisabled());
+      // A new pack appears (e.g. a modpack finished): the pack list reloads by itself.
+      setState(state({ task: { seq: 2, active: true, label: 'Installing Iris', done: 2, total: 3 },
+        changes: { seq: 13, recent: [[12, 'content'], [13, 'packs']] } }));
+      await page.waitForFunction(() => true);
+      for (let i = 0; i < 30 && !packsAsked; i++) await page.waitForTimeout(100);
+      assert.ok(packsAsked > 0, 'packs reloaded');
+      // Removed by hand in Explorer: the search button says Install again.
+      await page.route('**/api/installed?kind=mod&local=1', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [
+        { file: 'sodium-1.jar', title: 'Sodium', project_id: 'AANobbMI', update: null }] }) }));
+      setState(state({ changes: { seq: 14, recent: [[14, 'content']] } }));
+      await page.waitForFunction(() => document.querySelector('#results .install-btn').textContent === 'Install', null, { timeout: 3000 });
+      assert.strictEqual(await page.locator('#mods li', { hasText: 'Iris Shaders' }).count(), 0);
+    });
+  },
+  async 'live: nothing changed means nothing is reloaded'() {
+    await withPage(state({ changes: { seq: 3, recent: [[3, 'content']] } }), async (page) => {
+      await page.locator('#mods li', { hasText: 'Sodium' }).waitFor({ timeout: 3000 });
+      let asked = 0;
+      page.on('request', (r) => { if (r.url().includes('/api/installed')) asked++; });
+      await page.waitForTimeout(2500);  // a couple of polls with the same number
+      assert.strictEqual(asked, 0, 'already-seen changes are not acted on again');
+    });
+  },
   async 'paused downloads say so and can be resumed'() {
     await withPage(state({ task: { seq: 1, active: false } }), async (page, posts, setState) => {
       await page.waitForTimeout(600);
@@ -1119,9 +1160,9 @@ const tests = {
       await page.route('**/api/cf/lookup**', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({
         id: 238222, title: 'Just Enough Items (JEI)', summary: 'View Items and Recipes', icon: null, url: 'https://www.curseforge.com/minecraft/mc-mods/jei',
         kind: 'mod', pack: { name: 'Survival+', mc_version: '1.21.1', loader: 'fabric' },
-        best: { id: 2, name: 'jei-1.21.1-fabric-19.64.jar', type: 'release' },
+        best: { id: 2, name: 'jei-1.21.1-fabric-19.64.jar', type: 'release', size: 1415600 },
         files: [{ id: 1, name: 'jei-1.21.1-fabric-19.65.jar', type: 'beta', date: '2026-11-01T00:00:00Z' },
-          { id: 2, name: 'jei-1.21.1-fabric-19.64.jar', type: 'release', date: '2026-10-01T00:00:00Z' }] }) }));
+          { id: 2, name: 'jei-1.21.1-fabric-19.64.jar', type: 'release', size: 1415600, date: '2026-10-01T00:00:00Z' }] }) }));
       await page.reload();
       await page.getByRole('heading', { name: 'Browse CurseForge' }).waitFor({ timeout: 4000 });
       assert.ok(await page.locator('#results').isHidden(), 'no Modrinth results');
@@ -1137,7 +1178,7 @@ const tests = {
       await page.locator('#cf-result').getByRole('button', { name: 'Install' }).click();
       await page.waitForTimeout(300);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/cf/install').body,
-        { kind: 'mod', project_id: 238222, file_id: 2, name: 'jei-1.21.1-fabric-19.64.jar', title: 'Just Enough Items (JEI)' });
+        { kind: 'mod', project_id: 238222, file_id: 2, name: 'jei-1.21.1-fabric-19.64.jar', size: 1415600, title: 'Just Enough Items (JEI)' });
     });
   },
   async 'errors are shown'() {

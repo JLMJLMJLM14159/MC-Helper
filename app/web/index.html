@@ -600,6 +600,7 @@ async function poll() {
   }
   render();
   renderTask();
+  if (typeof handleChanges === 'function') handleChanges(state.changes);  // reload just what changed
   pollLog();
   const folder = state.pack ? state.pack.folder : null;
   const ready = !!(state.extension_connected && folder);
@@ -886,6 +887,7 @@ async function loadMods() {
   try {
     const { items } = await call('GET', `/api/installed?kind=${k}`);
     setUpdateBadge(k, items);
+    if (typeof rememberFullCheck === 'function') rememberFullCheck(items, k);
     if (k !== kind) return;
     renderInstalled(items, k);
     $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
@@ -1014,7 +1016,7 @@ async function search(p = 1) {
           el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld, elsewhereFor(k, r.project_id, 'Elsewhere…')));
         continue;
       }
-      const btn = el('button', {}, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
+      const btn = el('button', { class: 'install-btn' }, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
       if (r.installed && k !== 'modpack') btn.disabled = true;
       btn.addEventListener('click', () => {
         btn.disabled = true; btn.textContent = 'Installing…';
@@ -1022,7 +1024,7 @@ async function search(p = 1) {
           : contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, title: r.title }))
           .then((res) => { if (res && res.queued) btn.textContent = `Queued (#${res.position})`; });
       });
-      list.append(el('li', { class: 'mod' }, icon(r.icon_url),
+      list.append(el('li', { class: 'mod', 'data-pid': r.project_id }, icon(r.icon_url),
         el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), el('div', { class: 'sub' }, r.description)),
         el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn, elsewhereFor(k, r.project_id, 'Elsewhere…')));
     }

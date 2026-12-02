@@ -10,7 +10,7 @@ import mods
 FILES = [
     {"id": 300, "name": "jei-1.21.1-neoforge-19.65.jar", "type": "release", "versions": ["NeoForge", "1.21.1"], "uploaded_at": "2026-11-03"},
     {"id": 299, "name": "jei-1.21.1-fabric-19.65-beta.jar", "type": "beta", "versions": ["Fabric", "1.21.1"], "uploaded_at": "2026-11-02"},
-    {"id": 298, "name": "jei-1.21.1-fabric-19.64.jar", "type": "release", "versions": ["Fabric", "1.21.1"], "uploaded_at": "2026-11-01"},
+    {"id": 298, "name": "jei-1.21.1-fabric-19.64.jar", "type": "release", "versions": ["Fabric", "1.21.1"], "uploaded_at": "2026-11-01", "filesize": 3},
     {"id": 100, "name": "jei-1.20.1-forge-15.jar", "type": "release", "versions": ["Forge", "1.20.1"], "uploaded_at": "2025-01-01"},
 ]
 
@@ -68,6 +68,31 @@ class CurseForgeSearchTests(unittest.TestCase):
         self.assertFalse(any("www.curseforge.com" in u for u in calls), "never the website (no bot check)")
         bad = server.API[("POST", "/api/cf/install")]({}, {"kind": "mod", "project_id": 1, "file_id": 2, "name": "../evil.jar"})
         self.assertIsNotNone(self._task_error(bad))
+
+    def test_install_shows_done_and_total_size(self):
+        """The file's size is known up front (from the page, or else CFWidget), so the bar says "x / y MB"."""
+        import packs, packs_api, mods_api, helpers, tasks, server
+        g = Path(tempfile.mkdtemp())
+        packs_api.GAME_DIR, packs_api.CONFIG_PATH = g, g / "config.json"
+        helpers.reset_queue()
+        p = packs.create_pack(g, "P", "1.21.1", "fabric", "x")
+        packs_api.select(p["folder"])
+        seen = []
+
+        def submit(method, url, headers, body, timeout=120, meter=None):
+            if "forgecdn" in url:
+                seen.append(tasks.snapshot()["bytes"]["total"])  # what the bar knows while it downloads
+            return fake([])(method, url, headers, body, timeout, meter)
+        mods.SUBMIT = helpers.metered(submit)
+        mods_api.RUN = lambda fn: fn()
+        for body in ({"size": 3}, {}):  # from the page, then looked up on CFWidget
+            seen.clear()
+            import curseforge
+            curseforge._CFWIDGET.clear()
+            server.API[("POST", "/api/cf/install")]({}, dict({"kind": "mod", "project_id": 238222, "file_id": 298,
+                                                               "name": "jei-1.21.1-fabric-19.64.jar", "title": "JEI"}, **body))
+            self.assertEqual(seen, [3], body)
+            self.assertEqual(tasks.snapshot()["bytes"]["done"], 3)
 
     def _task_error(self, response):
         import tasks

@@ -48,6 +48,7 @@ class FakeModrinth:
         v["name"] = f"{title} {vid}"
         self.versions.setdefault(pid, []).insert(0, v)
         self.files[v["files"][0]["url"]] = content
+        v["files"][0].setdefault("size", len(content))  # as Modrinth lists it
         self.titles[pid] = title
         return v
 

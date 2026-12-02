@@ -107,10 +107,16 @@ def put_versions(asked: Iterable[str], found: Dict[str, dict]) -> None:
     now = time.time()
     with _lock:
         vs = _load()["versions"]
+        new = False
         for h in asked:
             v = found.get(h)
-            vs[h] = {"v": {k: v[k] for k in KEEP_VERSION_FIELDS if k in v} if v else None, "t": now}
+            kept = {k: v[k] for k in KEEP_VERSION_FIELDS if k in v} if v else None
+            new = new or (vs.get(h) or {}).get("v") != kept
+            vs[h] = {"v": kept, "t": now}
         _save()
+    if new:
+        import changes
+        changes.note("content")
 
 
 # -- projects ---------------------------------------------------------------
@@ -133,10 +139,15 @@ def put_projects(found: Iterable[dict]) -> None:
     now = time.time()
     with _lock:
         ps = _load()["projects"]
+        new = False
         for p in found:
-            ps[p["id"]] = {"p": {"id": p["id"], "title": p.get("title"), "icon_url": p.get("icon_url"),
-                                 "loaders": p.get("loaders")}, "t": now}
+            kept = {"id": p["id"], "title": p.get("title"), "icon_url": p.get("icon_url"), "loaders": p.get("loaders")}
+            new = new or (ps.get(p["id"]) or {}).get("p") != kept
+            ps[p["id"]] = {"p": kept, "t": now}
         _save()
+    if new:
+        import changes
+        changes.note("content")
 
 
 # -- mods carried inside other mods (jar-in-jar) -------------------------------

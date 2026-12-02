@@ -90,8 +90,22 @@ class CurseForgeTests(unittest.TestCase):
         data = cf_zip([{"projectID": 1, "fileID": 10}, {"projectID": 2, "fileID": 20}])
         with self.assertRaises(mods.ModError):
             curseforge.install_any(self.g, data)
-        mods.SUBMIT = FakeCF({(2, 20): ("b.jar", b"B")})  # next try: jei.jar comes from the cache
+        import helpers
+        fake = FakeCF({(2, 20): ("b.jar", b"B")})  # next try: jei.jar comes from the cache
+
+        def widget_and_files(method, url, headers, body, timeout=120, meter=None):
+            if "cfwidget" in url:  # sizes for the bar
+                fake.calls.append(url)
+                pid = int(url.rsplit("/", 1)[1])
+                return 200, {}, json.dumps({"files": [{"id": pid * 10, "filesize": len(b"JEI" if pid == 1 else b"B")}]}).encode()
+            return fake(method, url, headers, body)
+        widget_and_files.calls = fake.calls
+        mods.SUBMIT = helpers.metered(widget_and_files)
+        mods.SUBMIT.calls = fake.calls
+        mods.relay.CONTENT_METER.begin(0)
         pack = curseforge.install_any(self.g, data)
+        bar = mods.relay.CONTENT_METER.snapshot()
+        self.assertEqual((bar["done"], bar["total"]), (4, 4), "the kept jei.jar counts as done, so the bar ends full")
         d = packs.pack_dir(self.g, pack["folder"])
         self.assertEqual((d / "mods" / "jei.jar").read_bytes(), b"JEI")
         self.assertEqual(len([u for u in mods.SUBMIT.calls if "cfwidget" not in u]), 1, "only the missing file was downloaded")

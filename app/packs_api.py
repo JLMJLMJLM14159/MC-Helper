@@ -207,3 +207,22 @@ def _state() -> dict:
 
 
 STATE_PROVIDERS.append(_state)
+
+
+def _packs_print():
+    import changes
+    root = GAME_DIR / "packs"
+    try:
+        names = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        names = []
+    return (config.load_config(CONFIG_PATH).get("pack"),
+            tuple((n, changes.file_print(root / n / "pack.json"), changes.file_print(root / n / "icon.png")) for n in names))
+
+
+def _watch():
+    import changes
+    changes.watch("packs", _packs_print)
+
+
+_watch()

@@ -295,6 +295,8 @@ class Handler(BaseHTTPRequestHandler):
             _note_connection(self.relay_obj.extension_seen())
             for provider in STATE_PROVIDERS:
                 state.update(provider())
+            import changes
+            state["changes"] = changes.state()  # what happened lately (the page reloads just those parts)
             self._json(200, state)
             return
         self._api("GET", path, parts.query)

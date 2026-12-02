@@ -573,3 +573,16 @@ def post_stop(query, body):
 def post_play(query, body):
     play()
     return 200, {"ok": True}
+
+
+def _accounts_print():
+    import changes
+    return (_email(), changes.file_print(GAME_DIR / "portablemc_auth.json"))
+
+
+def _watch():
+    import changes
+    changes.watch("accounts", _accounts_print)
+
+
+_watch()

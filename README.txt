@@ -159,6 +159,17 @@ launchers, servers). Java Edition only.
 
 SLOW DOWNLOADS
 --------------
+- The page keeps itself up to date: every second it asks MC Helper what has
+  happened (a numbered list: a mod landed on disk, a pack appeared, an icon was
+  saved, the queue moved, an account changed, a world was added) and reloads
+  just those parts. MC Helper also looks at the modpack's folders about once a
+  second, so files you add or delete yourself in Explorer show up too. The
+  installed list updates from disk straight away while downloads run; the full
+  check with Modrinth (names, updates) follows once they've finished.
+- Progress shows "x / y MB" for every kind of download, on Modrinth and
+  CurseForge alike (mods, packs, shaders, data packs, modpacks, modpack updates,
+  CurseForge links). Files already saved from an earlier, paused try count as
+  done, so the bar ends full.
 - Play and downloads are separate: the Downloads card (under Play) has its own
   Stop / Resume, so you can play while mods download, and stopping one never
   stops the other.

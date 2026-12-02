@@ -966,6 +966,93 @@ $('parallel-save').addEventListener('click', async () => {
   catch (e) { showError(e.message); }
 });
 
+// ---------- live updates ----------
+// Every second the page gets MC Helper's list of what happened lately (numbered), and
+// reloads only those parts: the installed list, packs, icons, queue, accounts, worlds.
+let changesSeen = null;
+let lastChanges = [];  // what happened since the previous look (shown nowhere; handy when debugging)
+const ALL_TOPICS = ['content', 'packs', 'icons', 'queue', 'accounts', 'worlds'];
+function handleChanges(c) {
+  if (!c) return;
+  if (changesSeen === null) { changesSeen = c.seq; return; }  // first look: the page has just loaded everything
+  if (c.seq === changesSeen) return;
+  const fresh = c.recent.filter(([n]) => n > changesSeen);
+  // MC Helper restarted (numbers went back) or more happened than the list keeps: reload everything.
+  const missed = c.seq < changesSeen || (c.recent.length && c.recent[0][0] > changesSeen + 1);
+  changesSeen = c.seq;
+  lastChanges = fresh;
+  const topics = new Set(missed ? ALL_TOPICS : fresh.map(([, t]) => t));
+  if (topics.has('content')) liveInstalled();
+  if (topics.has('packs')) { for (const f of Object.keys(packIconCache)) delete packIconCache[f]; loadPacks(); }
+  if (topics.has('icons')) retryIcons();
+  if (topics.has('queue') && !$('queue-area').hidden) loadQueue();
+  if (topics.has('accounts')) {
+    loadAccounts();
+    if (!$('account-area').hidden) { knownAccounts = []; renderAccountTab(); }
+  }
+  if (topics.has('worlds') && kind === 'pack' && !$('pack-area').contains(document.activeElement)) renderPackTab();
+}
+
+// The installed list straight from disk (instant, no Modrinth), keeping the update badges
+// from the last full check; a full check follows once downloads have finished.
+const fullCheck = {};  // `${kind}/${file}` -> item from the last full check
+function rememberFullCheck(items, k) {
+  for (const key of Object.keys(fullCheck)) if (key.startsWith(k + '/')) delete fullCheck[key];
+  for (const m of items) fullCheck[`${k}/${m.file}`] = m;
+}
+let liveBusy = false, liveAgain = false, liveSig = '', fullCheckTimer = null;
+async function liveInstalled() {
+  const k = kind;
+  if (!state.pack || !['mod', 'resourcepack', 'shader', 'datapack'].includes(k)) return;
+  if (liveBusy) { liveAgain = true; return; }
+  liveBusy = true;
+  try {
+    const { items } = await call('GET', `/api/installed?kind=${k}&local=1`);
+    if (k !== kind) return;
+    const merged = items.map((m) => {
+      const f = fullCheck[`${k}/${m.file}`];
+      return f && f.sha1 === m.sha1 ? { ...m, ...f, disabled: m.disabled, locked: m.locked } : m;
+    });
+    const sig = JSON.stringify(merged);
+    if (sig !== liveSig) {
+      liveSig = sig;
+      renderInstalled(merged, k);
+      $('mods-note').textContent = merged.length ? '' : 'Nothing installed yet — browse below.';
+    }
+    markInstalledResults(merged);
+  } catch (_) { /* the next change tries again */ }
+  finally {
+    liveBusy = false;
+    if (liveAgain) { liveAgain = false; liveInstalled(); }
+  }
+  // Something new and nothing downloading: check it with Modrinth too (names, updates), once things settle.
+  clearTimeout(fullCheckTimer);
+  if (!(state.task && state.task.active)) fullCheckTimer = setTimeout(() => { if (k === kind) loadMods(); }, 2000);
+}
+
+// Search results say "Installed" as soon as something is (and "Install" again once it's removed).
+function markInstalledResults(items) {
+  const have = new Set(items.map((m) => m.project_id).filter(Boolean));
+  for (const li of $('results').querySelectorAll('li[data-pid]')) {
+    const btn = li.querySelector('.install-btn');
+    if (!btn || kind === 'modpack') continue;
+    const on = have.has(li.dataset.pid);
+    if (on && btn.textContent !== 'Installed') { btn.textContent = 'Installed'; btn.disabled = true; }
+    else if (!on && btn.textContent === 'Installed') { btn.textContent = 'Install'; btn.disabled = false; }
+  }
+}
+
+// Icons that hadn't loaded yet: ask again (MC Helper may have saved a copy since).
+function retryIcons() {
+  for (const img of document.querySelectorAll('img')) {
+    if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) {
+      const src = img.getAttribute('src');
+      img.removeAttribute('src');
+      img.setAttribute('src', src);
+    }
+  }
+}
+
 // ---------- startup ----------
 selectTab('mod');
 loadParallel();
@@ -1449,7 +1536,7 @@ async function curseLookup(text, k, out) {
     const f = r.files.find((x) => String(x.id) === sel.value);
     if (!f) return;
     install.disabled = true;
-    const res = await contentAction('POST', '/api/cf/install', { kind: r.kind, project_id: r.id, file_id: f.id, name: f.name, title: r.title });
+    const res = await contentAction('POST', '/api/cf/install', { kind: r.kind, project_id: r.id, file_id: f.id, name: f.name, size: f.size || 0, title: r.title });
     install.textContent = res && res.queued ? `Queued (#${res.position})` : res ? 'Installing…' : 'Install';
   });
   out.replaceChildren(el('div', { class: 'mod cf-card', style: 'display: flex; gap: 12px; align-items: flex-start;' },

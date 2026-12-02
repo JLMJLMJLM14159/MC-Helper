@@ -76,6 +76,8 @@ def fetch_later(url: str) -> None:
                 tmp = p.with_suffix(".part")
                 tmp.write_bytes(data)
                 tmp.replace(p)
+                import changes
+                changes.note("icons")  # the page reloads icons that hadn't loaded
         except Exception:  # noqa: BLE001  only a speed-up
             pass
         finally:

@@ -98,6 +98,9 @@ def download(project_id: int, f: dict) -> bytes:
     """A file straight from CurseForge's file servers (by its name; no website, no bot check)."""
     import curseforge
     tried = []
+    # its size, so the bar shows "x / y MB" (from the page; else CFWidget, which lists every file)
+    size = int(f.get("size") or 0) or int((curseforge._widget(int(project_id)).get(int(f["id"])) or {}).get("size") or 0)
+    mods.relay.CONTENT_METER.expect(size)
     got = curseforge._from_file_servers({"projectID": project_id, "fileID": f["id"]}, f["name"], tried)
     if not got:
         raise mods.ModError("Couldn't download it from CurseForge: " + "; ".join(tried))

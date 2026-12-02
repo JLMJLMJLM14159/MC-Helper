@@ -121,6 +121,8 @@ def save_queue() -> None:
     """Write the queue to disk (after every change), so a restart or crash doesn't lose it."""
     import json
     import os
+    import changes
+    changes.note("queue")
     with _qlock:
         data = {"paused": PAUSE["reason"] if PAUSE["reason"] in ("stopped", "starting") else None,
                 "items": [{"id": q["id"], "label": q["label"], "project_id": q.get("project_id"),
@@ -695,7 +697,7 @@ def post_cf_install(query, body):
     if kind not in mods.KIND_FOLDERS and kind != "modpack":
         return 400, {"error": f"Unknown kind: {kind}"}
     try:
-        f = {"id": int(body["file_id"]), "name": str(body["name"])}
+        f = {"id": int(body["file_id"]), "name": str(body["name"]), "size": max(0, int(body.get("size") or 0))}
         project = int(body["project_id"])
     except (KeyError, TypeError, ValueError):
         return 400, {"error": "Look the CurseForge link up first"}
@@ -911,3 +913,40 @@ def _queue_state() -> dict:
 
 
 STATE_PROVIDERS.append(lambda: {"task": tasks.snapshot(), "queue": _queue_state()})
+
+
+def _content_print():
+    """Fingerprint of the selected pack's content folders (catches files changed in Explorer too)."""
+    import changes
+    sel = packs_api.selected()
+    if sel is None:
+        return None
+    folder, _pack_info, d = sel
+    return (folder, changes.folder_print(d / "mods", d / "resourcepacks", d / "shaderpacks",
+                                         d / "config" / "paxi" / "datapacks", d / mods.NEW_WORLD_FOLDER),
+            changes.folder_print(*_world_dirs(d, "datapacks")), changes.file_print(d / "pack.json"))
+
+
+def _world_dirs(d, sub: str = "") -> list:
+    try:
+        return [w / sub if sub else w for w in sorted((d / "saves").iterdir()) if w.is_dir()]
+    except OSError:
+        return []
+
+
+def _worlds_print():
+    import changes
+    sel = packs_api.selected()
+    if sel is None:
+        return None
+    # world names only: a world being played changes its files all the time
+    return (sel[0], tuple(w.name for w in _world_dirs(sel[2])), changes.folder_print(sel[2] / "screenshots", depth=0))
+
+
+def _watch():
+    import changes
+    changes.watch("content", _content_print)
+    changes.watch("worlds", _worlds_print)
+
+
+_watch()

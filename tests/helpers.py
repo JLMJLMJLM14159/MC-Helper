@@ -58,6 +58,16 @@ class FakeWorker:
                 self.relay.complete(job["id"], status, {"content-type": "application/json"}, body)
 
 
+def metered(submit):
+    """Wrap a fake submit so downloads count on the meter, as the real relay's do."""
+    def wrapped(method, url, headers, body, timeout=120, meter=None):
+        status, h, data = submit(method, url, headers, body, timeout=timeout, meter=meter)
+        if meter is not None:
+            meter.finish(url, len(data))
+        return status, h, data
+    return wrapped
+
+
 def reset_queue():
     """An empty, unpaused download queue with nothing running (between tests)."""
     import mods_api

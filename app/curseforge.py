@@ -89,6 +89,7 @@ def _download(f: dict):
         data = store.pop_bytes(kept)
         names = [n for n, digests in store._names().items() if kept in digests and not n.startswith("curseforge-")]
         if data is not None:
+            mods.relay.CONTENT_METER.finish(f"saved-{id(data)}", len(data))  # it's in the total: count it as done
             return (names[0] if names else f"{f['projectID']}-{f['fileID']}.jar"), data
     tried = []
     # 1. Name known (from CFWidget): straight from the file servers, no website, no bot check.
