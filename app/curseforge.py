@@ -90,47 +90,61 @@ def _download(f: dict):
         if data is not None:
             return (names[0] if names else f"{f['projectID']}-{f['fileID']}.jar"), data
     tried = []
+    # 1. Name known (from CFWidget): straight from the file servers, no website, no bot check.
+    name = _known_name(f) or (_name_from_cfwidget(f, tried) if _SITE_BLOCKED[0] else None)
+    if name:
+        got = _from_file_servers(f, name, tried)
+        if got:
+            return got
+    # 2. The CurseForge website's download address (it redirects to a file server).
     if not _SITE_BLOCKED[0]:
         url = DOWNLOAD.format(p=f["projectID"], f=f["fileID"])
         status, headers, data = _get(url)
         final = _final(headers) or url
-    else:
-        status, final, data = 0, "", b""  # the website turned us away earlier: go straight to the file servers
-    if status != 200 and (_SITE_BLOCKED[0] or urlsplit(final).hostname == "www.curseforge.com"):
-        if status:
-            tried.append(_why(final, status, data))
-            _SITE_BLOCKED[0] = True
-        # Ask CFWidget for the file's name, then fetch it straight from the file servers.
-        name = _name_from_cfwidget(f, tried)
-        if name:
-            fid = int(f["fileID"])
-            for host in CDN_HOSTS:
-                final = f"https://{host}/files/{fid // 1000}/{fid % 1000}/{quote(name, safe='')}"
-                status, headers, data = _get(final)
-                if status == 200:
-                    break
-                tried.append(_why(final, status, data))
-    elif status != 200:
+        if status == 200:
+            return _named(f, final), data
         tried.append(_why(final, status, data))
-        # The file server said no: CurseForge keeps the same file on two servers, try the other.
         parts = urlsplit(final)
-        if parts.hostname in CDN_HOSTS:
+        if parts.hostname == "www.curseforge.com":
+            _SITE_BLOCKED[0] = True  # bot check: skip the website for the rest of this import
+            if not name:
+                name = _name_from_cfwidget(f, tried)
+                if name:
+                    got = _from_file_servers(f, name, tried)
+                    if got:
+                        return got
+        elif parts.hostname in CDN_HOSTS:  # the file server said no: try the other one
             for host in CDN_HOSTS:
-                if host == parts.hostname:
-                    continue
-                alt = f"https://{host}{parts.path}"
-                status, headers, data = _get(alt)
-                if status == 200:
-                    final = alt
-                    break
-                tried.append(_why(alt, status, data))
-    if status != 200:
-        raise FileFailed(f, "; ".join(tried))
-    name = os.path.basename(unquote(urlsplit(final).path))
+                if host != parts.hostname:
+                    alt = f"https://{host}{parts.path}"
+                    status, headers, data = _get(alt)
+                    if status == 200:
+                        return _named(f, alt), data
+                    tried.append(_why(alt, status, data))
+    raise FileFailed(f, "; ".join(tried) or "no way to download it")
+
+
+def _named(f: dict, url: str) -> str:
+    name = os.path.basename(unquote(urlsplit(url).path))
     if not (name and name == os.path.basename(name) and "\\" not in name and name not in (".", "..")
             and os.path.splitext(name)[1].lower() in (".jar", ".zip")):
         name = f"{f['projectID']}-{f['fileID']}.jar"
-    return name, data
+    return name
+
+
+def _from_file_servers(f: dict, name: str, tried: list):
+    fid = int(f["fileID"])
+    for host in CDN_HOSTS:
+        url = f"https://{host}/files/{fid // 1000}/{fid % 1000}/{quote(name, safe='')}"
+        status, _headers, data = _get(url)
+        if status == 200:
+            return _named(f, url), data
+        tried.append(_why(url, status, data))
+    return None
+
+
+def _known_name(f: dict):
+    return ((_CFWIDGET.get(int(f["projectID"])) or {}).get(int(f["fileID"])) or {}).get("name")
 
 
 CDN_HOSTS = ("mediafilez.forgecdn.net", "edge.forgecdn.net")
@@ -139,28 +153,57 @@ _SITE_BLOCKED = [False]   # www.curseforge.com showed a bot check during this im
 _CFWIDGET: dict = {}      # project id -> {file id: file name}
 
 
+def _widget(pid: int, tried: Optional[list] = None) -> dict:
+    """{file id: {"name", "size"}} for one CurseForge project, from CFWidget (remembered)."""
+    if pid in _CFWIDGET:
+        return _CFWIDGET[pid]
+    url = CFWIDGET.format(p=pid)
+    try:
+        status, _h, data = _get(url, meter=False)
+    except mods.ModError as e:
+        if tried is not None:
+            tried.append(f"api.cfwidget.com: {e}")
+        return {}
+    if status != 200:
+        if tried is not None:
+            tried.append(_why(url, status, data))
+        return {}
+    try:
+        files = json.loads(data).get("files") or []
+    except ValueError:
+        files = []
+    _CFWIDGET[pid] = {int(x["id"]): {"name": x.get("name"), "size": int(x.get("filesize") or 0)}
+                      for x in files if x.get("id")}
+    return _CFWIDGET[pid]
+
+
 def _name_from_cfwidget(f: dict, tried: list):
     """The file's name from CFWidget (a public service listing every file of a CurseForge
     project), so it can be downloaded from the file servers without the website."""
-    pid = int(f["projectID"])
-    if pid not in _CFWIDGET:
-        try:
-            status, _h, data = _get(CFWIDGET.format(p=pid))
-        except mods.ModError as e:
-            tried.append(f"api.cfwidget.com: {e}")
-            return None
-        if status != 200:
-            tried.append(_why(CFWIDGET.format(p=pid), status, data))
-            return None
-        try:
-            files = json.loads(data).get("files") or []
-        except ValueError:
-            files = []
-        _CFWIDGET[pid] = {int(x["id"]): x.get("name") for x in files if x.get("id")}
-    name = _CFWIDGET[pid].get(int(f["fileID"]))
-    if not name:
+    info = _widget(int(f["projectID"]), tried).get(int(f["fileID"]))
+    if not info or not info.get("name"):
         tried.append("api.cfwidget.com doesn't list that file")
-    return name
+        return None
+    return info["name"]
+
+
+def _prefetch(files: list, progress=None) -> int:
+    """Look up every project on CFWidget at once (names and sizes). Returns the total size
+    of the files it found, for the progress bar."""
+    from concurrent.futures import ThreadPoolExecutor
+    pids = sorted({int(f["projectID"]) for f in files} - set(_CFWIDGET))
+    lane = mods.relay.current_lane()
+
+    def one(pid):
+        with mods.relay.lane(lane):  # a Stop cancels these too
+            _widget(pid)
+    done = 0
+    with ThreadPoolExecutor(max_workers=max(1, min(8, mods.relay.parallel()))) as pool:
+        for _ in pool.map(one, pids):
+            done += 1
+            if progress and (done % 10 == 0 or done == len(pids)):
+                progress(f"Getting the file list ({done} of {len(pids)} mods)…", 0, len(files))
+    return sum(((_CFWIDGET.get(int(f["projectID"])) or {}).get(int(f["fileID"])) or {}).get("size", 0) for f in files)
 
 
 class FileFailed(mods.ModError):
@@ -171,9 +214,9 @@ class FileFailed(mods.ModError):
         self.f, self.why = f, why
 
 
-def _get(url: str):
+def _get(url: str, meter: bool = True):
     try:
-        return mods._submit("GET", url, {}, None, timeout=600, meter=mods.relay.CONTENT_METER)
+        return mods._submit("GET", url, {}, None, timeout=600, meter=mods.relay.CONTENT_METER if meter else None)
     except mods.relay.RelayError as e:
         raise mods.ModError(str(e))
 
@@ -203,6 +246,7 @@ def install(game_dir: Path, source, progress=None) -> dict:
         pack_dir.mkdir()
         try:
             total = len(info["files"])
+            mods.relay.CONTENT_METER.expect(_prefetch(info["files"], progress))  # so the bar shows "x / y MB"
             got = []  # (path, file) downloaded so far, kept if this stops part-way
             missing = []  # files CurseForge wouldn't give us: the rest of the pack is still made
             for i, f in enumerate(info["files"], start=1):

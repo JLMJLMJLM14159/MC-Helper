@@ -70,8 +70,8 @@ class CurseForgeTests(unittest.TestCase):
         self.assertTrue((d / "shaderpacks" / "complementary.zip").is_file())
         self.assertTrue((d / "resourcepacks" / "faithful.zip").is_file())
         self.assertEqual((d / "config" / "jei.toml").read_text(), "a=1")
-        self.assertEqual(len(mods.SUBMIT.calls), 3, "optional files are skipped")
-        self.assertEqual(mods.SUBMIT.calls[0], "https://www.curseforge.com/api/v1/mods/1/files/10/download")
+        self.assertEqual(len([u for u in mods.SUBMIT.calls if "cfwidget" not in u]), 3, "optional files are skipped")
+        self.assertIn("https://www.curseforge.com/api/v1/mods/1/files/10/download", mods.SUBMIT.calls, "no CFWidget answer: the website")
 
     def test_stopped_import_keeps_what_it_downloaded(self):
         import store
@@ -89,7 +89,7 @@ class CurseForgeTests(unittest.TestCase):
         pack = curseforge.install_any(self.g, data)
         d = packs.pack_dir(self.g, pack["folder"])
         self.assertEqual((d / "mods" / "jei.jar").read_bytes(), b"JEI")
-        self.assertEqual(len(mods.SUBMIT.calls), 1, "only the missing file was downloaded")
+        self.assertEqual(len([u for u in mods.SUBMIT.calls if "cfwidget" not in u]), 1, "only the missing file was downloaded")
 
     def test_refused_file_tries_the_other_server_then_carries_on(self):
         class CF(FakeCF):
@@ -114,7 +114,7 @@ class CurseForgeTests(unittest.TestCase):
         self.assertIn("https://www.curseforge.com/projects/2 (file 20)", msg)
         self.assertIn("www.curseforge.com said HTTP 403", msg)
 
-    def test_website_bot_check_goes_round_via_cfwidget(self):
+    def test_names_and_sizes_from_cfwidget_then_file_servers(self):
         calls = []
 
         def submit(method, url, headers, body, timeout=120, meter=None):
@@ -122,23 +122,26 @@ class CurseForgeTests(unittest.TestCase):
             if url.startswith("https://www.curseforge.com/"):
                 return 403, {"x-final-url": url}, b"<title>Just a moment...</title>"
             if url == "https://api.cfwidget.com/1367308":
-                return 200, {}, json.dumps({"files": [{"id": 7129617, "name": "MalfuCombatDatapack-1.21.1+_V3.1.zip"}]}).encode()
+                return 200, {}, json.dumps({"files": [{"id": 7129617, "name": "MalfuCombatDatapack-1.21.1+_V3.1.zip", "filesize": 244082}]}).encode()
             if url == "https://api.cfwidget.com/238222":
-                return 200, {}, json.dumps({"files": [{"id": 4712063, "name": "jei-1.20.1.jar"}]}).encode()
+                return 200, {}, json.dumps({"files": [{"id": 4712063, "name": "jei-1.20.1.jar", "filesize": 3}]}).encode()
             if url == "https://mediafilez.forgecdn.net/files/7129/617/MalfuCombatDatapack-1.21.1%2B_V3.1.zip":
                 return 200, {}, zip_with("data/x.json", "pack.mcmeta")
             if url == "https://mediafilez.forgecdn.net/files/4712/63/jei-1.20.1.jar":
                 return 200, {}, b"JEI"
             return 404, {}, b""
         mods.SUBMIT = submit
+        mods.relay.CONTENT_METER.begin(0)
         pack = curseforge.install_any(self.g, cf_zip([{"projectID": 1367308, "fileID": 7129617},
                                                       {"projectID": 238222, "fileID": 4712063}]))
+        self.assertEqual(mods.relay.CONTENT_METER.snapshot()["total"], 244082 + 3, "the bar knows the total size")
         d = packs.pack_dir(self.g, pack["folder"])
         self.assertEqual((d / "mods" / "jei-1.20.1.jar").read_bytes(), b"JEI")
         self.assertTrue((d / mods.NEW_WORLD_FOLDER / "MalfuCombatDatapack-1.21.1+_V3.1.zip").is_file())
         self.assertNotIn("missing", pack)
-        self.assertEqual(sum(u.startswith("https://www.curseforge.com/") for u in calls), 1,
-                         "after one bot check the website is skipped for the rest of the import")
+        self.assertEqual(sum(u.startswith("https://www.curseforge.com/") for u in calls), 0,
+                         "names known from CFWidget: straight to the file servers, never the website")
+        self.assertEqual(sum("cfwidget" in u for u in calls), 2, "one look-up per mod")
 
     def test_failure_leaves_nothing_and_bad_files_refused(self):
         mods.SUBMIT = FakeCF({})
