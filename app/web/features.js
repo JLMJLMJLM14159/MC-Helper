@@ -1,4 +1,4 @@
-// MC Helper page: details view, warnings, crash box, Pack tab, skin changer.
+// MC Helper page: details view, crash box, Pack tab, account and skin.
 // Uses helpers from the main page script ($, el, call, state, kind, selectTab, contentAction, …).
 
 const LOADER_LABELS = { fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', quilt: 'Quilt', vanilla: 'Vanilla', minecraft: 'Minecraft', iris: 'Iris', optifine: 'OptiFine', datapack: 'Data pack' };
@@ -319,25 +319,7 @@ function modpackHeader(count, open, onToggle) {
   return head;
 }
 
-// ---------- warnings ----------
-async function loadWarnings() {
-  const box = $('warnings');
-  if (kind !== 'mod' || !state.pack || isVanilla()) { box.hidden = true; return; }
-  try {
-    const { warnings } = await call('GET', '/api/warnings');
-    if (kind !== 'mod') return;
-    box.replaceChildren(...warnings.map((w) => {
-      if (w.type === 'missing') {
-        return el('div', { class: 'row', style: 'justify-content: space-between;' }, `${w.mod} needs ${w.other}.`,
-          el('button', { onclick: () => contentAction('POST', '/api/install', { kind: 'mod', project_id: w.other_id }) }, `Install ${w.other}`));
-      }
-      if (w.type === 'disabled') return el('div', {}, `${w.mod} needs ${w.other}, which is turned off — turn it on below.`);
-      return el('div', {}, `${w.mod} doesn't work with ${w.other}. Turn one of them off.`);
-    }));
-    box.hidden = !warnings.length;
-  } catch (_) { box.hidden = true; }
-}
-
+// ---------- turning a mod on/off ----------
 async function toggleMod(file) {
   try { await call('POST', '/api/toggle', { kind: 'mod', file }); } catch (e) { showError(e.message); }
   if (kind === 'mod') loadMods();

@@ -395,7 +395,6 @@
         <button id="world-cancel">Cancel</button>
       </div>
     </div>
-    <div id="warnings" class="banner warn" hidden></div>
     <div id="installed-head" class="row" style="justify-content: space-between; margin: 6px 0 10px; flex-wrap: wrap;">
       <h2 id="installed-title" style="margin: 0;">Installed</h2>
       <div class="row" style="flex-wrap: wrap; min-width: 0;">
@@ -824,7 +823,6 @@ function selectTab(k) {
   $('browse-area').hidden = k === 'log' || k === 'pack';
   if (k === 'log') { $('shader-banner').hidden = true; renderLog(); loadDownloadTotals(); return; }
   if (k === 'pack') { $('shader-banner').hidden = true; renderPackTab(); return; }
-  if (k !== 'mod') $('warnings').hidden = true;
   page = 1;
   refreshContent();
 }
@@ -885,7 +883,6 @@ async function loadMods() {
     if (k !== kind) return;
     renderInstalled(items, k);
     $('mods-note').textContent = items.length ? '' : `Nothing installed yet — browse below.`;
-    if (k === 'mod') loadWarnings();
   } catch (e) {
     $('mods-note').textContent = `Couldn't check with Modrinth: ${e.message}`;
   }

@@ -132,8 +132,6 @@ MODS
   and keeps icons in game\icon-cache. Only the update check asks Modrinth
   each time ("Checking for updates..." until it's done).
 - Search has a category menu (Optimization, Adventure, 16x ...).
-- Warnings appear above the list when a mod needs one you don't have,
-  needs one that's turned off, or doesn't work with another one.
 - If Minecraft crashes, the left column shows what the crash report says and
   which mod it names, with a button to turn that mod off.
 

@@ -571,16 +571,14 @@ const tests = {
       });
     } finally { delete MODS.mods[0].pinned; }
   },
-  async 'warnings banner offers to install the missing mod'() {
-    WARNINGS = [{ type: 'missing', mod: 'Iris', mod_id: 'iris', other: 'Sodium', other_id: 'sodium' },
-                { type: 'conflict', mod: 'Sodium', mod_id: 'sodium', other: 'OptiFabric', other_id: 'opt' }];
+  async 'no "this mod needs that mod" warnings'() {
+    WARNINGS = [{ type: 'missing', mod: 'Iris', mod_id: 'iris', other: 'Sodium', other_id: 'sodium' }];
     try {
-      await withPage(state(), async (page, posts) => {
-        await page.getByText('Iris needs Sodium').waitFor({ timeout: 3000 });
-        await page.getByText("Sodium doesn't work with OptiFabric").waitFor({ timeout: 2000 });
-        await page.getByRole('button', { name: 'Install Sodium' }).click();
-        await page.waitForTimeout(200);
-        assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'mod', project_id: 'sodium' });
+      await withPage(state(), async (page) => {
+        await page.locator('#mods li', { hasText: 'Sodium' }).first().waitFor({ timeout: 3000 });
+        await page.waitForTimeout(500);
+        assert.strictEqual(await page.getByText('Iris needs Sodium').count(), 0, await page.getByText('Iris needs Sodium').first().evaluate((e) => e.outerHTML.slice(0, 300)).catch(() => ''));
+        assert.ok(!QUERIES.some((q) => q.path === '/api/warnings'), 'not even asked for');
       });
     } finally { WARNINGS = []; }
   },
