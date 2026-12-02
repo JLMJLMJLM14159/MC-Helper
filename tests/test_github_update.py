@@ -59,7 +59,8 @@ class GithubUpdateTests(unittest.TestCase):
     def test_update_copies_helper_files_and_remembers_the_version(self):
         routes = {f"{API}/commits/main": (200, self.commit()), f"{API}/zipball/{SHA}": (200, repo_zip())}
         with FakeWorker(routes):
-            r = github_update.download_and_apply(self.root)
+            with mock.patch("updater.is_owners_pc", lambda: True):
+                r = github_update.download_and_apply(self.root)
         self.assertEqual((r["version"], r["updated"]), (SHA[:7], 2))
         self.assertEqual((self.root / "app" / "server.py").read_text(), "NEW")
         self.assertEqual((self.root / "app" / "owner.pub").read_text(), "LOCK", "your lock stays")

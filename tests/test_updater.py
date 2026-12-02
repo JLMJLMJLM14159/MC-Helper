@@ -1,4 +1,5 @@
 import http.client
+import json
 import io
 import tempfile
 import threading
@@ -20,6 +21,8 @@ def helper_zip(extra=None):
         z.writestr("mc-helper/app/web/index.html", "NEW PAGE")
         z.writestr("mc-helper/app/owner.pub", "SOMEONE ELSES LOCK")
         z.writestr("mc-helper/start.bat", "NEW BAT")
+        z.writestr("mc-helper/owner-tools.bat", "OWNER BAT")
+        z.writestr("mc-helper/app/owner_tools.py", "OWNER PY")
         z.writestr("mc-helper/extension/manifest.json", "{}")
         z.writestr("mc-helper/python/PUT_PYTHON_HERE.txt", "x")
         z.writestr("mc-helper/config.json", '{"pack": "evil"}')
@@ -39,10 +42,22 @@ class UpdaterTests(unittest.TestCase):
         (self.root / "python").mkdir()
         (self.root / "python" / "python.exe").write_text("exe")
 
+    def test_owner_tools_only_on_the_owners_pc(self):
+        z = self.root.parent / f"{self.root.name}-o.zip"
+        z.write_bytes(helper_zip())
+        (self.root / "owner-tools.bat").write_text("old")
+        updater.apply(z, self.root, owner=False)
+        self.assertFalse((self.root / "owner-tools.bat").exists(), "removed on someone else's copy")
+        self.assertFalse((self.root / "app" / "owner_tools.py").exists())
+        self.assertEqual((self.root / "app" / "server.py").read_text(), "NEW SERVER")
+        updater.apply(z, self.root, owner=True)
+        self.assertEqual((self.root / "owner-tools.bat").read_text(), "OWNER BAT")
+        self.assertEqual((self.root / "app" / "owner_tools.py").read_text(), "OWNER PY")
+
     def test_replaces_only_helper_files(self):
         z = self.root.parent / f"{self.root.name}.zip"
         z.write_bytes(helper_zip())
-        self.assertEqual(updater.apply(z, self.root), 4)
+        self.assertEqual(updater.apply(z, self.root, owner=True), 6)
         self.assertEqual((self.root / "app" / "server.py").read_text(), "NEW SERVER")
         self.assertEqual((self.root / "app" / "web" / "index.html").read_text(), "NEW PAGE")
         self.assertEqual((self.root / "app" / "owner.pub").read_text(), "MY LOCK")
@@ -79,7 +94,8 @@ class SelfUpdateRouteTests(unittest.TestCase):
                 conn.request("POST", "/api/self-update", body=helper_zip(),
                              headers={"Host": f"127.0.0.1:{port}", "X-MC-Helper": "1"})
                 res = conn.getresponse()
-                self.assertEqual((res.status, res.read()), (200, b'{"updated": 4, "restarting": true}'))
+                self.assertEqual(res.status, 200)
+                self.assertTrue(json.loads(res.read())["restarting"])
             self.assertEqual(restarted, [1])
             self.assertEqual((root / "app" / "server.py").read_text(), "NEW SERVER")
         finally:
