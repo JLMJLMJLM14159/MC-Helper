@@ -415,7 +415,7 @@ def _finish_error(e, project_id):
     try:
         raise e
     except mods.NeedsWorld as e:
-        tasks.finish(needs_world={"project_id": project_id, "worlds": e.worlds})
+        tasks.finish(needs_world={"project_id": project_id, "worlds": e.worlds, "again": e.again})
     except (mods.ModError, ValueError) as e:
         tasks.finish(str(e))
     except PermissionError:
@@ -708,8 +708,13 @@ def post_cf_install(query, body):
         folder = _selected_folder()
     except ValueError as e:
         return 400, {"error": str(e)}
-    return queue_job(f"Install {title} (CurseForge) into {_pack_name()}", "cf_install",
-                     {"kind": kind, "project": project, "file": f, "folder": folder})
+    world = str(body["world"])[:200] if body.get("world") else None
+    target = "world" if body.get("target") == "world" or world else None
+    page = {k: body.get(k) for k in ("kind", "project_id", "file_id", "name", "size", "title")}  # to ask again with a world
+    where = f"the world {world}" if world else _pack_name()
+    return queue_job(f"Install {title} (CurseForge) into {where}", "cf_install",
+                     {"kind": kind, "project": project, "file": f, "folder": folder, "world": world,
+                      "target": target, "page": page})
 
 
 @job_kind("cf_install")
@@ -720,6 +725,12 @@ def _job_cf_install(a):
         name = os.path.basename(a["file"]["name"])
         if not name or name in (".", "..") or os.path.splitext(name)[1].lower() not in (".jar", ".zip"):
             raise mods.ModError(f"Refusing an odd file name from CurseForge: {name!r}")
+        if a["kind"] == "datapack" and (a.get("target") == "world" or a.get("world")):
+            pack_dir, _p = _pack_at(a["folder"])
+            if not a.get("world"):
+                again = {"path": "/api/cf/install", "body": dict(a.get("page") or {}, target="world")}
+                raise mods.NeedsWorld(mods._worlds(pack_dir), again=again)
+            mods._world_dir(pack_dir, a["world"])  # a real world of this pack
         if progress:
             progress(f"Downloading {name}", 0, 1)
         data = cf_search.download(a["project"], a["file"])
@@ -733,10 +744,8 @@ def _job_cf_install(a):
         pack_dir, p = _pack_at(a["folder"])
         kind = a["kind"]
         folder = pack_dir / ("mods" if kind == "mod" else mods._kind_folder(kind, p["loader"]))
-        if kind == "datapack" and p["loader"] != "vanilla":  # loaded into every world by Paxi
-            pid = mods._project_id("paxi")
-            if pid and pid not in mods._installed_project_ids(pack_dir / "mods"):
-                mods.install(pack_dir / "mods", pid, mc_version=p["mc_version"], loader=p["loader"])
+        if kind == "datapack" and (a.get("target") == "world" or a.get("world")):
+            folder = mods._world_dir(pack_dir, a["world"]) / "datapacks"  # (checked before downloading, below)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(data)
         if progress:

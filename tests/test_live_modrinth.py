@@ -49,28 +49,19 @@ class LiveModrinth(unittest.TestCase):
         self.assertGreater(r["pages"], 100)
         self.assertEqual(len(rp["hits"]), 20)
 
-    def test_datapack_as_mod_and_via_paxi_and_shader_support(self):
+    def test_datapack_into_one_world_and_shader_support(self):
         pack = packs.create_pack(self.g, "Neo", "1.21.1", "neoforge", "21.1.268")
         d = packs.pack_dir(self.g, pack["folder"])
+        (d / "saves" / "My World").mkdir(parents=True)
         P = dict(mc_version="1.21.1", loader="neoforge")
         with NetWorker({}):
-            r = mods.install_content(d, "terralith", kind="datapack", **P)
-            self.assertEqual(r["where"], "mods")
-            # find a data pack that only ships as a plain data pack for 1.21.1
-            only_dp = None
-            for page in (1, 2, 3):
-                for h in mods.browse("", kind="datapack", page=page, **P)["hits"]:
-                    if not mods._versions(h["project_id"], ["neoforge"], "1.21.1") and mods._versions(h["project_id"], ["datapack"], "1.21.1"):
-                        only_dp = h
-                        break
-                if only_dp:
-                    break
-            self.assertIsNotNone(only_dp, "no plain data pack found")
-            r2 = mods.install_content(d, only_dp["project_id"], kind="datapack", **P)
+            r = mods.install_content(d, "terralith", kind="datapack", world="My World", **P)
+            r2 = mods.install_content(d, "terralith", kind="datapack", **P)  # kept for a new world
             support = mods.shader_support(d, **P)
-        print("\n  terralith →", r["added"], "|", only_dp["title"], "→", r2)
-        self.assertEqual(r2["where"], "paxi")
-        self.assertTrue(any("paxi" in n.lower() for n in os.listdir(d / "mods")))
+        print("\n  terralith →", r, "|", r2)
+        self.assertEqual((r["where"], r2["where"]), ("world", "new-world"))
+        self.assertTrue(list((d / "saves" / "My World" / "datapacks").iterdir()))
+        self.assertFalse((d / "mods").exists() and any((d / "mods").iterdir()), "no mod version, no Paxi")
         self.assertEqual(support, {"installed": False, "mod": "iris"})
 
     def test_install_real_modpack(self):

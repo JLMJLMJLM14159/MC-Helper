@@ -384,8 +384,9 @@
     </div>
     <div id="shader-banner" class="banner warn" hidden></div>
     <div id="dp-note" class="banner warn" hidden>
-      Vanilla adds data packs when you create a world: <b>Create World → More → Data Packs</b>, then drag
-      these files onto that screen. <button id="show-files">Show files</button>
+      Data packs go into one world each: <b>Add to a world…</b> puts one straight into a world you pick.
+      <b>Use in a new world</b> keeps it here until you create a world: <b>Create World → More → Data Packs</b>,
+      then drag the files onto that screen. <button id="show-files">Show files</button>
     </div>
     <div id="world-picker" class="banner warn" hidden>
       <p style="margin: 0 0 8px;">Pick the world to add this data pack to:</p>
@@ -821,8 +822,8 @@ function selectTab(k) {
   closeOverlays();
   kind = k;
   document.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.kind === k)));
-  $('installed-title').textContent = k === 'datapack' && isVanilla() ? 'Ready for new worlds' : `Installed ${KIND_TITLES[k].toLowerCase()}`;
-  $('dp-note').hidden = !(k === 'datapack' && isVanilla());
+  $('installed-title').textContent = k === 'datapack' ? 'Installed data packs' : `Installed ${KIND_TITLES[k].toLowerCase()}`;
+  $('dp-note').hidden = k !== 'datapack';
   for (const id of ['installed-head', 'mods', 'mods-note']) $(id).hidden = k === 'modpack';
   $('modpack-bar').hidden = k !== 'modpack';
   $('log-area').hidden = k !== 'log';
@@ -904,7 +905,7 @@ function installedRow(m, k) {
   const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));
   if (m.project_id) title.addEventListener('click', () => openDetails(m.project_id, k));
   const sub = el('div', { class: 'sub' }, m.version_number || (m.title !== m.file ? m.file : 'Added by hand'),
-    m.world ? ` · only in world "${m.world}"` : '');
+    m.world ? ` · in world "${m.world}"` : m.paxi ? ' · every world (old Paxi setup — remove it and add it to a world instead)' : '');
   const toggleBtn = k === 'mod' && !m.pending ? el('button', { onclick: () => toggleMod(m.file) }, m.disabled ? 'Turn on' : 'Turn off') : null;
   const tick = typeof bulkTick === 'function' ? bulkTick(m) : null;
   if (m.locked) {
@@ -1003,17 +1004,17 @@ async function search(p = 1) {
     list.replaceChildren();
     for (const r of res.hits) {
       if (r.worldgen) worldgenIds.add(r.project_id);
-      if (k === 'datapack' && isVanilla()) {
+      if (k === 'datapack') {  // every modpack: into one world (or kept for a new one)
         const sub = el('div', { class: 'sub' }, r.description);
         const extra = r.worldgen ? el('div', { class: 'sub badge up' }, 'Terrain pack — best used in a new world') : null;
-        const toNew = el('button', {}, r.installed ? 'In new-world folder' : 'Use in a new world');
-        if (r.installed) toNew.disabled = true;
+        const toNew = el('button', {}, 'Use in a new world');
         toNew.addEventListener('click', async () => { toNew.disabled = true; if ((await contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'new', title: r.title }))?.queued) toNew.textContent = 'Queued'; });
-        const toWorld = el('button', {}, 'Add to a world…');
+        const toWorld = el('button', { class: 'primary' }, 'Add to a world…');
         toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world', title: r.title }));
         list.append(el('li', { class: 'mod' }, icon(r.icon_url),
           el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), sub, extra),
-          el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toNew, toWorld, elsewhereFor(k, r.project_id, 'Elsewhere…')));
+          r.installed ? el('span', { class: 'badge ok', title: 'Already in this modpack (a world, or kept for a new world) — you can add it to more worlds' }, '✓ Installed') : null,
+          el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toWorld, toNew, elsewhereFor(k, r.project_id, 'Elsewhere…')));
         continue;
       }
       const btn = el('button', { class: 'install-btn' }, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
@@ -1118,7 +1119,8 @@ function renderTask() {
       $('world-warning').hidden = !worldgenIds.has(nw.project_id);
       if (!nw.worlds.length) $('world-select').replaceChildren(el('option', {}, 'Play this modpack once to create a world first'));
       $('world-picker').hidden = false;
-      $('world-install').onclick = () => contentAction('POST', '/api/install', { kind: 'datapack', project_id: nw.project_id, world: $('world-select').value });
+      const again = nw.again || { path: '/api/install', body: { kind: 'datapack', project_id: nw.project_id } };  // (CurseForge sends its own)
+      $('world-install').onclick = () => contentAction('POST', again.path, { ...again.body, world: $('world-select').value });
     }
   }
   if (handledTaskSeq === null) handledTaskSeq = t.active ? (t.seq || 0) - 1 : (t.seq || 0);  // don't replay old results

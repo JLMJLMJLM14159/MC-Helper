@@ -516,9 +516,9 @@ class ModsApiTests(unittest.TestCase):
     def test_datapack_needing_world_reported_on_task(self):
         p = self.select_new()
         (self.g / "packs" / p["folder"] / "saves" / "W1").mkdir(parents=True)
-        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins"})
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "target": "world"})
         t = self.tasks.snapshot()
-        self.assertEqual((t["error"], t.get("needs_world")), (None, {"project_id": "veins", "worlds": ["W1"]}))
+        self.assertEqual((t["error"], t.get("needs_world")), (None, {"project_id": "veins", "worlds": ["W1"], "again": None}))
         self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "world": "W1"})
         self.assertTrue((self.g / "packs" / p["folder"] / "saves" / "W1" / "datapacks" / "veins.zip").exists())
         self.assertIsNone(self.tasks.snapshot().get("needs_world"))
@@ -600,25 +600,39 @@ class ContentKindTests(unittest.TestCase):
         self.inst("bsl", "shader")
         self.assertTrue((self.pack / "shaderpacks" / "bsl.zip").is_file())
 
-    def test_datapack_with_loader_version_goes_to_mods(self):
-        r = self.inst("terra", "datapack")
-        self.assertEqual(r["where"], "mods")
-        self.assertTrue((self.pack / "mods" / "terralith.jar").is_file())
+    def test_datapacks_go_into_one_world_never_mods_or_paxi(self):
+        """Data packs are added to each world separately (modded packs too): no Paxi, no mod version."""
+        with self.assertRaises(mods.NeedsWorld) as cm:
+            self.inst("terra", "datapack", target="world")  # (Terralith also has a mod version: not used)
+        self.assertEqual(cm.exception.worlds, [], "no worlds yet")
+        (self.pack / "saves" / "My World").mkdir(parents=True)
+        with self.assertRaises(mods.NeedsWorld) as cm:
+            self.inst("veins", "datapack", target="world")
+        self.assertEqual(cm.exception.worlds, ["My World"])
+        r = self.inst("veins", "datapack", world="My World")
+        self.assertEqual(r["where"], "world")
+        self.assertTrue((self.pack / "saves" / "My World" / "datapacks" / "veins.zip").is_file())
+        with self.assertRaises(ValueError):
+            self.inst("veins", "datapack", world="../x")
+        r = self.inst("terra", "datapack")  # "Use in a new world"
+        self.assertEqual(r["where"], "new-world")
+        self.assertTrue((self.pack / mods.NEW_WORLD_FOLDER / "terralith.jar").is_file())
+        self.assertFalse((self.pack / "mods").exists() and any((self.pack / "mods").iterdir()), "nothing in mods (no Paxi)")
+        self.assertFalse((self.pack / "config" / "paxi").exists())
+        self.assertEqual([f["filename"] for f in mods.plan_content(self.pack, "veins", kind="datapack", **P)], ["veins.zip"],
+                         "Download elsewhere: just the data pack")
+        self.assertEqual(mods.installed_project_ids(self.pack, kind="datapack", loader="fabric"), {"veins", "terra"},
+                         "in a world or kept for a new one both count as installed")
 
-    def test_datapack_without_loader_version_uses_paxi(self):
-        r = self.inst("veins", "datapack")
-        self.assertEqual(r["where"], "paxi")
-        self.assertTrue((self.pack / "mods" / "paxi.jar").is_file())
-        self.assertTrue((self.pack / "config" / "paxi" / "datapacks" / "veins.zip").is_file())
-        self.mr.add("veins2", "Veins Two", "v2", "veins2.zip", b"V2", loaders=("datapack",), kind="datapack")
-        self.inst("veins2", "datapack")
-        self.assertEqual(sorted(p.name for p in (self.pack / "mods").iterdir()), ["paxi.jar"], "Paxi installed once")
-
-    def test_failed_datapack_download_removes_paxi(self):
-        del self.mr.files[self.mr.versions["veins"][0]["files"][0]["url"]]
-        with self.assertRaises(mods.ModError):
-            self.inst("veins", "datapack")
-        self.assertEqual(list((self.pack / "mods").iterdir()), [], "Paxi isn't left behind")
+    def test_old_paxi_datapacks_are_still_listed_and_removable(self):
+        d = self.pack / "config" / "paxi" / "datapacks"
+        d.mkdir(parents=True)
+        (d / "veins.zip").write_bytes(b"V")
+        items = mods.list_installed(self.pack, kind="datapack", **P)
+        self.assertEqual([(m["title"], m.get("paxi")) for m in items], [("Veins DP", True)])
+        self.assertEqual([m.get("paxi") for m in mods.list_local(self.pack, kind="datapack", loader="fabric")], [True])
+        mods.remove_content(self.pack, "veins.zip", kind="datapack", loader="fabric")
+        self.assertFalse((d / "veins.zip").exists())
 
     def test_world_datapacks_are_listed_and_removable(self):
         d = self.pack / "saves" / "My World" / "datapacks"
@@ -652,22 +666,6 @@ class ContentKindTests(unittest.TestCase):
         items = mods.list_mods(m, **P)
         self.assertEqual(sorted((x["file"], x["disabled"]) for x in items),
                          [("iris-copy.jar.disabled", True), ("iris.jar", False)])
-
-    def test_datapack_no_paxi_needs_world(self):
-        del self.mr.versions["paxi"]
-        with self.assertRaises(mods.NeedsWorld) as cm:
-            self.inst("veins", "datapack")
-        self.assertEqual(cm.exception.worlds, [])
-        self.assertFalse((self.pack / "mods").exists() and any((self.pack / "mods").iterdir()))
-        (self.pack / "saves" / "My World").mkdir(parents=True)
-        with self.assertRaises(mods.NeedsWorld) as cm:
-            self.inst("veins", "datapack")
-        self.assertEqual(cm.exception.worlds, ["My World"])
-        r = self.inst("veins", "datapack", world="My World")
-        self.assertEqual(r["where"], "world")
-        self.assertTrue((self.pack / "saves" / "My World" / "datapacks" / "veins.zip").is_file())
-        with self.assertRaises(ValueError):
-            self.inst("veins", "datapack", world="../x")
 
     def test_shader_support(self):
         self.assertEqual(mods.shader_support(self.pack, **P), {"installed": False, "mod": "iris"})
@@ -711,11 +709,11 @@ class FinalReviewApiTests(ModsApiTests):
     def test_dismiss_and_pack_switch_clear_world_prompt(self):
         p = self.select_new()
         (self.g / "packs" / p["folder"] / "saves" / "W1").mkdir(parents=True)
-        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins"})
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "target": "world"})
         self.assertIsNotNone(self.tasks.snapshot().get("needs_world"))
         self.assertEqual(self.call("POST", "/api/task/dismiss")[0], 200)
         self.assertIsNone(self.tasks.snapshot().get("needs_world"))
-        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins"})
+        self.call("POST", "/api/install", body={"kind": "datapack", "project_id": "veins", "target": "world"})
         q = self.packs.create_pack(self.g, "Q", "1.21.1", "fabric", "x")
         self.call("POST", "/api/packs/select", body={"folder": q["folder"]})
         self.assertIsNone(self.tasks.snapshot().get("needs_world"))

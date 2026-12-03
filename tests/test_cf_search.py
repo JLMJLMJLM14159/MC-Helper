@@ -94,6 +94,35 @@ class CurseForgeSearchTests(unittest.TestCase):
             self.assertEqual(seen, [3], body)
             self.assertEqual(tasks.snapshot()["bytes"]["done"], 3)
 
+    def test_datapack_goes_into_the_world_you_pick(self):
+        import packs, packs_api, mods_api, helpers, tasks, server
+        g = Path(tempfile.mkdtemp())
+        packs_api.GAME_DIR, packs_api.CONFIG_PATH = g, g / "config.json"
+        mods_api.RUN = lambda fn: fn()
+        helpers.reset_queue()
+        p = packs.create_pack(g, "P", "1.21.1", "fabric", "x")
+        packs_api.select(p["folder"])
+        d = g / "packs" / p["folder"]
+        (d / "saves" / "My World").mkdir(parents=True)
+        calls = []
+        mods.SUBMIT = fake(calls)
+        body = {"kind": "datapack", "project_id": 238222, "file_id": 298, "name": "jei-1.21.1-fabric-19.64.jar",
+                "size": 3, "title": "Veins"}
+        server.API[("POST", "/api/cf/install")]({}, dict(body, target="world"))
+        nw = tasks.snapshot()["needs_world"]
+        self.assertEqual(nw["worlds"], ["My World"], "asks which world")
+        self.assertEqual(calls, [], "before downloading anything")
+        self.assertEqual(nw["again"]["path"], "/api/cf/install")
+        server.API[("POST", "/api/cf/install")]({}, dict(nw["again"]["body"], world="My World"))  # the page's answer
+        self.assertIsNone(tasks.snapshot()["error"])
+        self.assertEqual((d / "saves" / "My World" / "datapacks" / "jei-1.21.1-fabric-19.64.jar").read_bytes(), b"JEI")
+        self.assertFalse((d / "mods").exists() and any((d / "mods").iterdir()), "no Paxi")
+        self.assertFalse((d / "config" / "paxi").exists())
+        server.API[("POST", "/api/cf/install")]({}, body)  # "Use in a new world"
+        self.assertTrue((d / mods.NEW_WORLD_FOLDER / "jei-1.21.1-fabric-19.64.jar").is_file())
+        server.API[("POST", "/api/cf/install")]({}, dict(body, world="../../evil"))
+        self.assertIn("Not a world", tasks.snapshot()["error"] or "")
+
     def _task_error(self, response):
         import tasks
         return tasks.snapshot()["error"]

@@ -270,7 +270,8 @@ import math
 PAGE_SIZE = 20
 SORTS = ("downloads", "follows", "newest", "updated")
 KIND_FOLDERS = {"mod": "mods", "resourcepack": "resourcepacks", "shader": "shaderpacks",
-                "datapack": "config/paxi/datapacks"}
+                "datapack": "new-world-datapacks"}  # data packs go into one world each (or wait here for a new one)
+PAXI_FOLDER = "config/paxi/datapacks"  # where older MC Helper put data packs for every world (still listed)
 KIND_EXTS = {"mod": (".jar",), "resourcepack": (".zip",), "shader": (".zip",), "datapack": (".zip", ".jar")}
 SHADER_LOADERS = ["iris", "optifine", "canvas", "vanilla"]
 SHADER_MODS = {"fabric": ["iris"], "neoforge": ["iris", "oculus"], "forge": ["oculus"]}
@@ -278,10 +279,12 @@ KIND_NAMES = {"mod": "mod", "resourcepack": "resource pack", "shader": "shader",
 
 
 class NeedsWorld(ModError):
-    """A data pack can only go into one world here; the page must ask which."""
-    def __init__(self, worlds: List[str]):
+    """A data pack goes into one world; the page must ask which. `again`: what the page sends
+    (with the world added) to install it, when that isn't the usual /api/install."""
+    def __init__(self, worlds: List[str], again: Optional[dict] = None):
         super().__init__("NEEDS_WORLD")
         self.worlds = worlds
+        self.again = again
 
 
 NEW_WORLD_FOLDER = "new-world-datapacks"
@@ -295,11 +298,8 @@ def _kind_loaders(kind: str, loader: str) -> List[str]:
 
 
 def _kind_folder(kind: str, loader: Optional[str]) -> str:
-    if loader == "vanilla":
-        if kind == "shader":
-            return "resourcepacks"
-        if kind == "datapack":
-            return NEW_WORLD_FOLDER
+    if loader == "vanilla" and kind == "shader":
+        return "resourcepacks"
     return KIND_FOLDERS[kind]
 
 
@@ -392,7 +392,7 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
         return list_mods(pack_dir / "mods", mc_version=mc_version, loader=loader)
     files = [(p, None) for p in _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])]
     if kind == "datapack":
-        files += _world_datapacks(pack_dir)
+        files += _world_datapacks(pack_dir) + _paxi_datapacks(pack_dir)
     if not files:
         return []
     found = [(_sha1_file(p), p.name, world) for p, world in files]
@@ -408,7 +408,9 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
         v = current.get(h)
         entry = {"file": name, "sha1": h, "project_id": None, "title": name,
                  "version_number": None, "icon_url": None, "update": None}
-        if world is not None:
+        if world == PAXI:
+            entry["paxi"] = True  # put there by an older MC Helper: loaded into every world by Paxi
+        elif world is not None:
             entry["world"] = world  # in one world only (Update all doesn't touch these)
         if v:
             proj = projects.get(v["project_id"], {})
@@ -423,6 +425,13 @@ def list_installed(pack_dir: Path, *, kind: str, mc_version: str, loader: str) -
         out.append(entry)
     out.sort(key=lambda m: (m.get("world") is not None, m["title"].lower()))
     return out
+
+
+PAXI = object()  # marks data packs in the old every-world folder
+
+
+def _paxi_datapacks(pack_dir: Path) -> List[tuple]:
+    return [(p, PAXI) for p in _files(pack_dir / PAXI_FOLDER, KIND_EXTS["datapack"])]
 
 
 def _world_datapacks(pack_dir: Path) -> List[tuple]:
@@ -450,7 +459,7 @@ def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Li
     files = _jars(folder, include_disabled=True) if kind == "mod" else _files(folder, KIND_EXTS[kind])
     found = [(p, None) for p in sorted(files, key=lambda p: p.name.lower())]
     if kind == "datapack":
-        found += _world_datapacks(pack_dir)
+        found += _world_datapacks(pack_dir) + _paxi_datapacks(pack_dir)
     shas = [_sha1_file(p) for p, _w in found]
     known, unknown = infocache.versions(shas)
     projects, _ = infocache.projects({v["project_id"] for v in known.values()}, fresh_only=False)
@@ -459,7 +468,9 @@ def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Li
         entry = {"file": p.name, "sha1": h, "project_id": None, "title": p.name, "version_number": None,
                  "icon_url": None, "update": None, "pending": h in unknown, "checking": h not in unknown,
                  "disabled": p.name.endswith(DISABLED)}
-        if world is not None:
+        if world is PAXI:
+            entry["paxi"] = True
+        elif world is not None:
             entry["world"] = world
         v = known.get(h)
         if v:
@@ -474,8 +485,8 @@ def list_local(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Li
 def installed_project_ids(pack_dir: Path, *, kind: str, loader: Optional[str] = None) -> Set[str]:
     _check_kind(kind)
     files = _files(pack_dir / _kind_folder(kind, loader), KIND_EXTS[kind])
-    if kind == "datapack" and loader != "vanilla":  # data packs installed as mods count too
-        files += _files(pack_dir / "mods", (".jar",))
+    if kind == "datapack":  # in any world (or the old every-world folder) counts too
+        files += [p for p, _w in _world_datapacks(pack_dir)] + _files(pack_dir / PAXI_FOLDER, KIND_EXTS[kind])
     found = _lookup([_sha1_file(p) for p in files])
     return {v["project_id"] for v in found.values()}
 
@@ -501,62 +512,27 @@ def install_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: s
                     world: Optional[str] = None, target: Optional[str] = None, progress=None) -> dict:
     """Install a mod / resource pack / shader / data pack into the pack folder.
 
-    Vanilla data packs go to new-world-datapacks/ (target "new", default) to be dragged
-    into Create World, or into an existing world (target "world")."""
+    Data packs (every loader) go into one world each: target "world" (or a `world`) puts it
+    in that world's datapacks folder (asking which world if none is given); otherwise it
+    waits in new-world-datapacks/ to be added when you create a world."""
     _check_kind(kind)
     mods_dir = pack_dir / "mods"
-    if loader == "vanilla":
-        if kind == "mod":
-            raise ModError("Vanilla modpacks can't have mods — make a Fabric, NeoForge or Forge modpack for those")
-        if kind == "datapack":
-            versions = _versions(project_id, ["datapack"], mc_version)
-            if not versions:
-                raise ModError(f"No version of this data pack for Minecraft {mc_version}")
-            file = _primary_file(versions[0])
-            if target == "world" or world is not None:
-                return _into_world(pack_dir, file, world, progress)
-            name = _download_any(file, pack_dir / NEW_WORLD_FOLDER, KIND_EXTS[kind])
-            if progress:
-                progress(f"Installed {name}", 1, 1)
-            return {"added": [name], "where": "new-world"}
+    if loader == "vanilla" and kind == "mod":
+        raise ModError("Vanilla modpacks can't have mods — make a Fabric, NeoForge or Forge modpack for those")
     if kind == "mod":
         return {"added": install(mods_dir, project_id, mc_version=mc_version, loader=loader,
                                  progress=progress), "where": "mods"}
-
     if kind == "datapack":
-        # 1. A version that loads as a mod applies to every world.
-        if _versions(project_id, [loader], mc_version):
-            return {"added": install(mods_dir, project_id, mc_version=mc_version, loader=loader,
-                                     progress=progress), "where": "mods"}
         versions = _versions(project_id, ["datapack"], mc_version)
         if not versions:
             raise ModError(f"No version of this data pack for Minecraft {mc_version}")
         file = _primary_file(versions[0])
-        if world is not None:  # 3. the user picked a world
-            if not world or world != os.path.basename(world) or world in (".", "..") \
-                    or not (pack_dir / "saves" / world).is_dir():
-                raise ValueError(f"Not a world in this modpack: {world!r}")
-            name = _download_any(file, pack_dir / "saves" / world / "datapacks", KIND_EXTS[kind])
-            if progress:
-                progress(f"Installed {name}", 1, 1)
-            return {"added": [name], "where": "world"}
-        # 2. Paxi loads data packs into every world.
-        paxi = _project_id("paxi")
-        installed = _installed_project_ids(mods_dir)
-        added = []
-        if paxi is None or (paxi not in installed and not _versions(paxi, [loader], mc_version)):
-            raise NeedsWorld(_worlds(pack_dir))
-        if paxi not in installed:
-            added += install(mods_dir, paxi, mc_version=mc_version, loader=loader)
-        try:
-            added.append(_download_any(file, pack_dir / KIND_FOLDERS[kind], KIND_EXTS[kind]))
-        except BaseException:
-            for name in added:  # don't leave Paxi behind for a data pack that never arrived
-                (mods_dir / name).unlink(missing_ok=True)
-            raise
+        if target == "world" or world is not None:
+            return _into_world(pack_dir, file, world, progress)
+        name = _download_any(file, pack_dir / NEW_WORLD_FOLDER, KIND_EXTS[kind])
         if progress:
-            progress(f"Installed {added[-1]}", len(added), len(added))
-        return {"added": added, "where": "paxi"}
+            progress(f"Installed {name}", 1, 1)
+        return {"added": [name], "where": "new-world"}
 
     versions = _versions(project_id, _kind_loaders(kind, loader), mc_version)
     if not versions:
@@ -583,31 +559,20 @@ def _mod_files(project_id: str, mc_version: str, loader: str, installed: Set[str
 
 def plan_content(pack_dir: Path, project_id: str, *, kind: str, mc_version: str, loader: str) -> List[dict]:
     """The files installing this would download (nothing is downloaded), for 'Download elsewhere'.
-    Mirrors install_content: mods bring their required dependencies; data packs bring Paxi
-    when that's how they'd be installed."""
+    Mirrors install_content: mods bring their required dependencies."""
     _check_kind(kind)
     mods_dir = pack_dir / "mods"
-    if loader == "vanilla":
-        if kind == "mod":
-            raise ModError("Vanilla modpacks can't have mods — make a Fabric, NeoForge or Forge modpack for those")
-        if kind == "datapack":
-            versions = _versions(project_id, ["datapack"], mc_version)
-            if not versions:
-                raise ModError(f"No version of this data pack for Minecraft {mc_version}")
-            return [_primary_file(versions[0])]
+    if loader == "vanilla" and kind == "mod":
+        raise ModError("Vanilla modpacks can't have mods — make a Fabric, NeoForge or Forge modpack for those")
     out: List[dict] = []
-    if kind == "mod" or (kind == "datapack" and _versions(project_id, [loader], mc_version)):
+    if kind == "mod":
         _mod_files(project_id, mc_version, loader, _installed_project_ids(mods_dir), set(), out)
         return out
     if kind == "datapack":
         versions = _versions(project_id, ["datapack"], mc_version)
         if not versions:
             raise ModError(f"No version of this data pack for Minecraft {mc_version}")
-        paxi = _project_id("paxi")
-        installed = _installed_project_ids(mods_dir)
-        if paxi and paxi not in installed and _versions(paxi, [loader], mc_version):
-            _mod_files(paxi, mc_version, loader, installed, set(), out)
-        return out + [_primary_file(versions[0])]
+        return [_primary_file(versions[0])]
     versions = _versions(project_id, _kind_loaders(kind, loader), mc_version)
     if not versions:
         raise ModError(f"No version of this {KIND_NAMES[kind]} for Minecraft {mc_version}")
@@ -622,6 +587,8 @@ def remove_content(pack_dir: Path, file: str, *, kind: str, loader: Optional[str
     if world is not None and kind != "datapack":
         raise ValueError("Only data packs live inside worlds")
     folder = _world_dir(pack_dir, world) / "datapacks" if world is not None else pack_dir / _kind_folder(kind, loader)
+    if kind == "datapack" and world is None and not (folder / file).is_file() and file == os.path.basename(file):
+        folder = pack_dir / PAXI_FOLDER  # one an older MC Helper put in the every-world folder
     if not file or file != os.path.basename(file) or "/" in file or "\\" in file \
             or os.path.splitext(file)[1].lower() not in KIND_EXTS[kind] or not (folder / file).is_file():
         raise ValueError(f"Not a {KIND_NAMES[kind]} file: {file!r}")

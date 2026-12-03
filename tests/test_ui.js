@@ -474,6 +474,24 @@ const tests = {
       });
     } finally { WORLDGEN = false; }
   },
+  async 'modded data packs go into one world too (no Paxi), and the world picker finishes a CurseForge install'() {
+    await withPage(state(), async (page, posts, setState) => {
+      await page.getByRole('tab', { name: 'Data packs' }).click();
+      await page.getByText('Create World → More → Data Packs').waitFor({ timeout: 3000 });
+      const row = page.locator('#results li', { hasText: 'Iris Shaders' });
+      await row.getByRole('button', { name: 'Add to a world…' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/install').at(-1).body, { kind: 'datapack', project_id: 'P1', target: 'world', title: 'Iris Shaders' });
+      assert.strictEqual(await row.getByRole('button', { name: 'Install' }).count(), 0, 'no plain Install (that used Paxi)');
+      setState(state({ task: { seq: 9, active: false, label: '', done: 0, total: 1, error: null,
+        needs_world: { project_id: null, worlds: ['W1', 'W2'], again: { path: '/api/cf/install', body: { kind: 'datapack', project_id: 5, file_id: 6, name: 'x.zip', target: 'world' } } } } }));
+      await page.locator('#world-select').selectOption('W2');
+      await page.getByRole('button', { name: 'Install into this world' }).click();
+      await page.waitForTimeout(200);
+      assert.deepStrictEqual(posts.filter((p) => p.path === '/api/cf/install').at(-1).body,
+        { kind: 'datapack', project_id: 5, file_id: 6, name: 'x.zip', target: 'world', world: 'W2' });
+    });
+  },
   async 'vanilla shaders note'() {
     SHADER = { installed: true, mod: null, vanilla: true };
     try {

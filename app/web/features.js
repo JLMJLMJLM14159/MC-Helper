@@ -1539,15 +1539,22 @@ async function curseLookup(text, k, out) {
   const sel = el('select', { 'aria-label': 'File' }, ...r.files.map((f) => el('option', { value: String(f.id) },
     `${f.name}${f.type && f.type !== 'release' ? ' (' + f.type + ')' : ''} · ${fmtDate(f.date)}`)));
   if (r.best) sel.value = String(r.best.id);
-  const install = el('button', { class: 'primary' }, 'Install');
-  install.disabled = !r.files.length;
-  install.addEventListener('click', async () => {
-    const f = r.files.find((x) => String(x.id) === sel.value);
-    if (!f) return;
-    install.disabled = true;
-    const res = await contentAction('POST', '/api/cf/install', { kind: r.kind, project_id: r.id, file_id: f.id, name: f.name, size: f.size || 0, title: r.title });
-    install.textContent = res && res.queued ? `Queued (#${res.position})` : res ? 'Installing…' : 'Install';
-  });
+  const cfButton = (label, extra = {}, primary = true) => {
+    const b = el('button', primary ? { class: 'primary' } : {}, label);
+    b.disabled = !r.files.length;
+    b.addEventListener('click', async () => {
+      const f = r.files.find((x) => String(x.id) === sel.value);
+      if (!f) return;
+      b.disabled = true;
+      const res = await contentAction('POST', '/api/cf/install', { kind: r.kind, project_id: r.id, file_id: f.id, name: f.name, size: f.size || 0, title: r.title, ...extra });
+      b.textContent = res && res.queued ? `Queued (#${res.position})` : res ? 'Installing…' : label;
+    });
+    return b;
+  };
+  // Data packs go into one world each (or wait for a new world), like on Modrinth.
+  const install = r.kind === 'datapack'
+    ? el('span', { class: 'row' }, cfButton('Add to a world…', { target: 'world' }), cfButton('Use in a new world', {}, false))
+    : cfButton('Install');
   out.replaceChildren(el('div', { class: 'mod cf-card', style: 'display: flex; gap: 12px; align-items: flex-start;' },
     r.icon ? el('img', { src: r.icon, alt: '', style: 'width: 48px; height: 48px; border-radius: 8px;' }) : el('div', { class: 'ph' }),
     el('div', { class: 'grow' },

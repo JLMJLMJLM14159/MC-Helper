@@ -62,10 +62,14 @@ most popular, pick a sort, and use the page numbers to see everything.
 - Resource packs go in resourcepacks\, shaders in shaderpacks\.
   Shaders need Iris (Fabric/NeoForge) or Oculus (Forge); the Shaders tab
   offers to install it.
-- Data packs work in every world of the modpack: if the data pack has a mod
-  version it goes in mods\, otherwise MC Helper installs the Paxi mod and puts
-  the data pack in config\paxi\datapacks\. Only if neither is possible does it
-  ask which world to put it in.
+- Data packs go into one world at a time (every kind of modpack):
+  * "Add to a world...": pick the world; it goes in that world's datapacks
+    folder. Add it to more worlds the same way.
+  * "Use in a new world": saved in new-world-datapacks\. Click "Show files",
+    then in Minecraft: Create World -> More -> Data Packs, and drag the files
+    onto that screen. Best for terrain packs (like Terralith).
+  Data packs an older MC Helper put in config\paxi\datapacks\ (loaded into
+  every world by the Paxi mod) are still listed so you can remove them.
 - A progress bar shows downloads (counted in files, not megabytes).
 
 VANILLA MODPACKS
