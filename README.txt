@@ -246,9 +246,12 @@ Updating: when you unzip a new version over your folder, your lock
 
 GOOD TO KNOW
 ------------
-- Singleplayer works. In-game skins, capes and the server sign-in check go
-  through Firefox (Settings: "In-game Mojang through Firefox", extension 0.8.0
-  or newer). The connection to a server itself doesn't, so multiplayer only
+- Singleplayer works. In-game skins, capes, chat keys and the server sign-in
+  check go through Firefox (Settings: "In-game Mojang through Firefox",
+  extension 0.8.0 or newer), for Minecraft 1.16 and newer. The Log tab says
+  "Game: signing in to servers goes through Firefox" when it's working. (Older
+  versions have Mojang's addresses built in: only their skins go through
+  Firefox.) The connection to a server itself doesn't, so multiplayer only
   works if your normal connection can reach that server.
 - Settings: "Minimise Firefox when the game starts".
 - Settings: "Direct connection" makes MC Helper download and sign in by itself,

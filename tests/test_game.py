@@ -311,7 +311,9 @@ class PackSettingsPlayTests(GameTestBase):
         # the game's own Mojang requests (joining servers, skins) go through MC Helper
         self.assertTrue(any(a.startswith("-Dminecraft.api.session.host=http://127.0.0.1:") for a in ran["args"]))
         self.assertEqual(ran["args"][-1], "-Dx=1", "PortableMC's own options stay after ours")
-        self.assertEqual(ran["game_args"][-4:], ["--proxyHost", "127.0.0.1", "--proxyPort", str(config.PORT)])
+        import mcapi
+        self.assertEqual(ran["game_args"][-4:], ["--proxyHost", "127.0.0.1", "--proxyPort", str(mcapi.socks_port(config.PORT))],
+                         "the game's proxy is MC Helper's SOCKS proxy")
         stats = packs._read(d)["stats"]
         self.assertGreaterEqual(stats["play_seconds"], 1)
         self.assertIsNotNone(stats["last_played"])
