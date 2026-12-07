@@ -268,6 +268,51 @@ class ExportImportTests(unittest.TestCase):
         for left_out in ("overrides/mods/off.jar.disabled", "overrides/options.txt", "overrides/saves/W", "overrides/pack.json"):
             self.assertFalse(any(n.startswith(left_out) for n in names), left_out)
 
+    def test_export_tree_shows_the_folder_with_the_usual_ticks(self):
+        d = self.g / "packs" / self.folder
+        (d / "saves" / "W" / "level.dat").write_bytes(b"L" * 10)
+        t = mrpack.export_tree(self.g, self.folder)
+        tops = {e["path"]: e for e in t["entries"]}
+        self.assertEqual(set(tops), {"mods", "config", "saves", "options.txt"}, "pack.json and empty folders aren't offered")
+        self.assertEqual([c["path"] for c in tops["mods"]["children"]], ["mods/handmade.jar", "mods/sodium-1.jar"],
+                         "turned-off mods aren't offered")
+        self.assertEqual((tops["saves"]["files"], tops["saves"]["size"]), (1, 10))
+        self.assertEqual([c["path"] for c in tops["saves"]["children"]], ["saves/W"])
+        self.assertEqual(sorted(t["chosen"]), ["config", "mods", "resourcepacks", "shaderpacks"])
+        self.assertEqual((t["name"], t["version"], t["summary"]), ("My Pack", "1.0.0", ""))
+
+    def test_export_only_what_you_pick(self):
+        d = self.g / "packs" / self.folder
+        (d / "saves" / "W" / "level.dat").write_bytes(b"L")
+        (d / "saves" / "Other").mkdir()
+        (d / "saves" / "Other" / "level.dat").write_bytes(b"O")
+        data = mrpack.export_pack(self.g, self.folder, paths=["mods/sodium-1.jar", "options.txt", "saves/W"],
+                                  name="Cool Pack", version="2.1", summary="Just the good stuff")
+        z = zipfile.ZipFile(io.BytesIO(data))
+        index = json.loads(z.read("modrinth.index.json"))
+        self.assertEqual((index["name"], index["versionId"], index["summary"]), ("Cool Pack", "2.1", "Just the good stuff"))
+        self.assertEqual([f["path"] for f in index["files"]], ["mods/sodium-1.jar"], "known to Modrinth: downloaded on import")
+        self.assertEqual(sorted(n for n in z.namelist() if n.startswith("overrides/")),
+                         ["overrides/options.txt", "overrides/saves/W/level.dat"], "nothing you didn't pick")
+        for bad in (["../other-pack/mods"], ["/etc/passwd"], ["mods/../../x"]):
+            with self.assertRaises(ValueError):
+                mrpack.export_pack(self.g, self.folder, paths=bad)
+        z2 = zipfile.ZipFile(io.BytesIO(mrpack.export_pack(self.g, self.folder, paths=["pack.json", "mods/off.jar.disabled"])))
+        self.assertEqual([n for n in z2.namelist() if n.startswith("overrides/")], [], "never MC Helper's own file or turned-off mods")
+
+    def test_export_route_remembers_the_choice(self):
+        import server, mods_api, packs_api
+        packs_api.GAME_DIR, packs_api.CONFIG_PATH = self.g, self.g / "config.json"
+        packs_api.select(self.folder)
+        mods_api.OPEN_FOLDER = lambda p: None
+        status, body = server.API[("POST", "/api/export-modpack")]({}, {"paths": ["config"], "name": "N", "version": "3", "summary": ""})
+        self.assertEqual(status, 200)
+        z = zipfile.ZipFile(Path(body["path"]))
+        self.assertEqual([n for n in z.namelist() if n.startswith("overrides/")], ["overrides/config/sodium.json"])
+        status, tree = server.API[("GET", "/api/export-tree")]({}, {})
+        self.assertEqual((tree["chosen"], tree["name"], tree["version"]), (["config"], "N", "3"))
+        self.assertEqual(server.API[("POST", "/api/export-modpack")]({}, {"paths": []})[0], 400)
+
     def test_round_trip_import(self):
         data = mrpack.export_pack(self.g, self.folder)
         pack = mrpack.install_mrpack_bytes(self.g, data)

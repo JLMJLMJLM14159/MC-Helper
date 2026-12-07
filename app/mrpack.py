@@ -261,18 +261,82 @@ EXPORT_FOLDERS = ("mods", "resourcepacks", "shaderpacks", "config")
 LOADER_KEYS = {v: k for k, v in LOADER_DEPS.items()}
 
 
-def export_pack(game_dir: Path, folder: str) -> bytes:
-    """Files Modrinth knows go in the index (downloaded on import); everything else in the
-    chosen folders goes in overrides/. Disabled mods, worlds and personal settings are left out."""
+NEVER_EXPORT = {"pack.json", "pack.json.part"}  # MC Helper's own notes, play time and settings
+
+
+def _skipped(rel: PurePosixPath, p: Path) -> bool:
+    """Files that never go in an export: MC Helper's own, half-written, turned off, links."""
+    return (rel.as_posix() in NEVER_EXPORT or p.name.endswith((".part", ".disabled")) or p.is_symlink()
+            or any(part.startswith((".installing-", ".updating-")) for part in rel.parts))
+
+
+def _chosen_path(pack_dir: Path, path: str) -> Optional[Path]:
+    """A path picked on the page, if it's really inside the pack."""
+    rel = PurePosixPath(str(path or "").replace("\\", "/"))
+    if not rel.parts or rel.is_absolute() or any(part in ("..", "") for part in rel.parts):
+        raise ValueError(f"Not a file or folder of this modpack: {path!r}")
+    p = pack_dir.joinpath(*rel.parts)
+    try:
+        p.resolve().relative_to(pack_dir.resolve())
+    except ValueError:
+        raise ValueError(f"Not a file or folder of this modpack: {path!r}")
+    return p if p.exists() else None
+
+
+def _files_under(p: Path) -> list:
+    if p.is_file():
+        return [p]
+    return sorted(q for q in p.rglob("*") if q.is_file())
+
+
+def export_tree(game_dir: Path, folder: str) -> dict:
+    """The modpack folder as the export screen shows it: top-level files and folders, each
+    folder with what's directly in it, sizes, and what's ticked (last export's choice, or
+    mods/config/resource packs/shaders)."""
     pack_dir = packs.pack_dir(game_dir, folder)
     pack = packs.get_pack(game_dir, folder)
-    candidates = []
-    for sub in EXPORT_FOLDERS:
-        base = pack_dir / sub
-        if base.is_dir():
-            for p in sorted(base.rglob("*")):
-                if p.is_file() and not p.name.endswith(".disabled") and not p.name.endswith(".part"):
-                    candidates.append(p)
+    saved = (packs._read(pack_dir) or {}).get("export") or {}
+
+    def entry(p: Path) -> Optional[dict]:
+        rel = PurePosixPath(p.relative_to(pack_dir).as_posix())
+        if _skipped(rel, p):
+            return None
+        files = [q for q in _files_under(p) if not _skipped(PurePosixPath(q.relative_to(pack_dir).as_posix()), q)]
+        if p.is_dir() and not files:
+            return None  # nothing in it that could be exported
+        return {"path": rel.as_posix(), "name": p.name, "dir": p.is_dir(), "files": len(files),
+                "size": sum(q.stat().st_size for q in files)}
+    top = []
+    for p in sorted(pack_dir.iterdir(), key=lambda q: (not q.is_dir(), q.name.lower())):
+        e = entry(p)
+        if e is None:
+            continue
+        if e["dir"]:
+            e["children"] = [c for c in (entry(q) for q in sorted(p.iterdir(), key=lambda q: (not q.is_dir(), q.name.lower())))
+                             if c is not None]
+        top.append(e)
+    return {"name": saved.get("name") or pack["name"], "version": saved.get("version") or "1.0.0",
+            "summary": saved.get("summary") or "", "chosen": list(saved.get("paths") or EXPORT_FOLDERS), "entries": top}
+
+
+def export_pack(game_dir: Path, folder: str, paths=None, name: Optional[str] = None,
+                version: Optional[str] = None, summary: Optional[str] = None) -> bytes:
+    """Files Modrinth knows go in the index (downloaded on import); everything else that was
+    chosen (`paths`: files and folders inside the pack; default mods, config, resource packs,
+    shaders) goes in overrides/. Turned-off mods and MC Helper's own pack.json never do."""
+    pack_dir = packs.pack_dir(game_dir, folder)
+    pack = packs.get_pack(game_dir, folder)
+    candidates, seen = [], set()
+    for path in (EXPORT_FOLDERS if paths is None else paths):
+        p = _chosen_path(pack_dir, path)
+        if p is None:
+            continue
+        for q in _files_under(p):
+            rel = PurePosixPath(q.relative_to(pack_dir).as_posix())
+            if q not in seen and not _skipped(rel, q):
+                seen.add(q)
+                candidates.append(q)
+    candidates.sort(key=lambda q: q.relative_to(pack_dir).as_posix())
     hashes = {}
     for p in candidates:
         if p.parent.name in ("mods", "resourcepacks", "shaderpacks") and p.parent.parent == pack_dir:
@@ -293,8 +357,10 @@ def export_pack(game_dir: Path, folder: str) -> bytes:
     deps = {"minecraft": pack["mc_version"]}
     if pack["loader"] in LOADER_KEYS:
         deps[LOADER_KEYS[pack["loader"]]] = pack["loader_version"]
-    index = {"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0", "name": pack["name"],
-             "files": files, "dependencies": deps}
+    index = {"formatVersion": 1, "game": "minecraft", "versionId": (version or "").strip()[:64] or "1.0.0",
+             "name": (name or "").strip()[:100] or pack["name"], "files": files, "dependencies": deps}
+    if (summary or "").strip():
+        index["summary"] = summary.strip()[:500]
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("modrinth.index.json", json.dumps(index, indent=2))

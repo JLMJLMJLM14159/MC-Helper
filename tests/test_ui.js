@@ -634,8 +634,45 @@ const tests = {
       await page.getByRole('button', { name: 'Add server' }).click();
       await page.waitForTimeout(200);
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/servers/add').body, { name: 'Friends', ip: '1.2.3.4' });
-      await page.getByRole('button', { name: 'Export .mrpack' }).click();
-      await page.getByText('survival.mrpack').waitFor({ timeout: 2000 });
+    });
+  },
+  async 'export .mrpack: see and choose what goes in'() {
+    const TREE = { name: 'Survival+', version: '1.0.0', summary: '', chosen: ['mods', 'config', 'resourcepacks', 'shaderpacks'], entries: [
+      { path: 'config', name: 'config', dir: true, files: 3, size: 3000, children: [{ path: 'config/sodium.json', name: 'sodium.json', dir: false, files: 1, size: 1000 }] },
+      { path: 'mods', name: 'mods', dir: true, files: 2, size: 2097152, children: [
+        { path: 'mods/sodium.jar', name: 'sodium.jar', dir: false, files: 1, size: 1048576 },
+        { path: 'mods/huge.jar', name: 'huge.jar', dir: false, files: 1, size: 1048576 }] },
+      { path: 'saves', name: 'saves', dir: true, files: 40, size: 52428800, children: [
+        { path: 'saves/My World', name: 'My World', dir: true, files: 30, size: 41943040 },
+        { path: 'saves/Test', name: 'Test', dir: true, files: 10, size: 10485760 }] },
+      { path: 'options.txt', name: 'options.txt', dir: false, files: 1, size: 500 }] };
+    await withPage(state(), async (page, posts) => {
+      await page.route('**/api/export-tree', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(TREE) }));
+      await page.getByRole('tab', { name: 'Pack', exact: true }).click();
+      await page.getByRole('button', { name: 'Export .mrpack…' }).click();
+      await page.getByRole('heading', { name: 'Export modpack' }).waitFor({ timeout: 3000 });
+      assert.ok(await page.getByRole('checkbox', { name: 'Include mods', exact: true }).isChecked(), 'mods ticked by default');
+      assert.ok(!(await page.getByRole('checkbox', { name: 'Include saves', exact: true }).isChecked()), 'worlds not ticked by default');
+      assert.strictEqual(await page.locator('#ex-total').textContent(), '5 files · 2.0 MB');
+      // one world only
+      await page.getByRole('button', { name: 'Open saves' }).click();
+      await page.getByRole('checkbox', { name: 'Include saves/My World', exact: true }).check();
+      assert.ok(await page.getByRole('checkbox', { name: 'Include saves', exact: true }).evaluate((b) => b.indeterminate), 'saves partly ticked');
+      // all mods but one
+      await page.getByRole('button', { name: 'Open mods' }).click();
+      await page.getByRole('checkbox', { name: 'Include mods/huge.jar', exact: true }).uncheck();
+      await page.getByRole('checkbox', { name: 'Include options.txt', exact: true }).check();
+      await page.locator('#ex-version').fill('2.0');
+      await page.getByRole('button', { name: 'Export', exact: true }).click();
+      await page.getByText('Saved survival.mrpack in the exports folder').waitFor({ timeout: 3000 });
+      const body = posts.find((p) => p.path === '/api/export-modpack').body;
+      assert.deepStrictEqual([...body.paths].sort(), ['config', 'mods/sodium.jar', 'options.txt', 'resourcepacks', 'saves/My World', 'shaderpacks']);
+      assert.deepStrictEqual([body.name, body.version], ['Survival+', '2.0']);
+      // ticking the last mod again collapses back to the whole folder
+      await page.getByRole('checkbox', { name: 'Include mods/huge.jar', exact: true }).check();
+      assert.ok(await page.getByRole('checkbox', { name: 'Include mods', exact: true }).isChecked());
+      await page.getByRole('button', { name: '← Back' }).click();
+      await page.getByRole('button', { name: 'Export .mrpack…' }).waitFor({ timeout: 3000 });
     });
   },
   async 'import .mrpack sends the raw file'() {

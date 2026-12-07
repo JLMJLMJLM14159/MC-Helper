@@ -766,6 +766,17 @@ def post_open_folder(query, body):
     return {"ok": True}
 
 
+@api("GET", "/api/export-tree")
+@_guarded
+def get_export_tree(query, body):
+    """What's in the modpack folder, for choosing what goes in the .mrpack."""
+    import mrpack
+    sel = packs_api.selected()
+    if sel is None:
+        raise ValueError(packs_api.NO_PACK)
+    return mrpack.export_tree(packs_api.GAME_DIR, sel[0])
+
+
 @api("POST", "/api/export-modpack")
 @_guarded
 def post_export_modpack(query, body):
@@ -774,8 +785,19 @@ def post_export_modpack(query, body):
     sel = packs_api.selected()
     if sel is None:
         raise ValueError(packs_api.NO_PACK)
-    folder, pack, _work = sel
-    data = mrpack.export_pack(packs_api.GAME_DIR, folder)
+    folder, pack, work = sel
+    paths = body.get("paths")
+    if paths is not None and (not isinstance(paths, list) or not all(isinstance(x, str) for x in paths) or len(paths) > 5000):
+        raise ValueError("Pick the files and folders to put in the modpack")
+    if paths == []:
+        raise ValueError("Pick at least one file or folder to put in the modpack")
+    name, version, summary = (str(body.get(k) or "") for k in ("name", "version", "summary"))
+    data = mrpack.export_pack(packs_api.GAME_DIR, folder, paths=paths, name=name, version=version, summary=summary)
+    if paths is not None:  # remembered for next time (like the Modrinth app)
+        info = packs_api.packs._read(work) or {}
+        info["export"] = {"paths": paths, "name": name.strip()[:100], "version": version.strip()[:64],
+                          "summary": summary.strip()[:500]}
+        packs_api.packs._write(work, info)
     out_dir = packs_api.GAME_DIR.parent / "exports"
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{folder}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.mrpack"

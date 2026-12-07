@@ -28,7 +28,7 @@ function safeUrl(url) {
 function closeOverlays() {
   const c = $('content');
   c.classList.remove('overlay');
-  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area', 'account-area']) $(id).hidden = true;
+  for (const id of ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area', 'account-area', 'export-area']) $(id).hidden = true;
   c.querySelectorAll(':scope > [data-hidden-by-overlay]').forEach((n) => { n.hidden = false; n.removeAttribute('data-hidden-by-overlay'); });
 }
 
@@ -393,11 +393,7 @@ async function renderPackTab() {
       renderPackTab();
     } catch (e) { showError(e.message); }
   });
-  const exportNote = el('span', { class: 'muted', style: 'font-size: 13px;' });
-  const exportBtn = el('button', {}, 'Export .mrpack');
-  exportBtn.addEventListener('click', async () => {
-    try { const r = await call('POST', '/api/export-modpack'); exportNote.textContent = `Saved ${r.file} in the exports folder`; } catch (e) { showError(e.message); }
-  });
+  const exportBtn = el('button', { onclick: openExport }, 'Export .mrpack…');
   const stats = info.stats || {};
   const header = el('div', { class: 'row', style: 'gap: 14px; align-items: center;' }, iconImg,
     el('div', { class: 'grow' }, el('h2', { style: 'margin: 0;' }, pack.name),
@@ -432,7 +428,7 @@ async function renderPackTab() {
     el('div', { class: 'row', style: 'margin-top: 8px;' }, el('input', { id: 'sv-name', type: 'text', placeholder: 'Name' }),
       el('input', { id: 'sv-ip', type: 'text', placeholder: 'Address (e.g. play.example.net)' }),
       el('button', { onclick: () => serverAction('/api/servers/add', { name: $('sv-name').value, ip: $('sv-ip').value }) }, 'Add server')));
-  area.replaceChildren(header, exportNote, settings, notes, worldsSec, shotsSec, serversSec);
+  area.replaceChildren(header, settings, notes, worldsSec, shotsSec, serversSec);
   $('ps-notes').value = info.notes || '';
   loadWorlds();
   loadShots();
@@ -966,6 +962,106 @@ $('parallel-save').addEventListener('click', async () => {
   catch (e) { showError(e.message); }
 });
 
+// ---------- export .mrpack: choose what goes in (like the Modrinth app) ----------
+let exportTree = null;
+const exportPicked = new Set();  // paths ticked: a folder means everything in it
+const exportOpen = new Set();    // folders shown open
+async function openExport() {
+  showOverlay('export-area');
+  const area = $('export-area');
+  area.replaceChildren(exportBack(), el('h2', {}, 'Export modpack'), el('p', { class: 'muted' }, 'Loading…'));
+  try { exportTree = await call('GET', '/api/export-tree'); } catch (e) { area.append(el('p', { class: 'fit-note' }, e.message)); return; }
+  exportPicked.clear();
+  for (const p of exportTree.chosen) exportPicked.add(p);
+  exportOpen.clear();
+  drawExport();
+}
+function exportBack() {
+  return el('button', { onclick: () => { closeOverlays(); selectTab('pack'); } }, '← Back');
+}
+// 'all', 'some' or 'none' of an entry is ticked
+function exportState(e) {
+  if (exportPicked.has(e.path)) return 'all';
+  if (e.children && e.children.some((c) => exportPicked.has(c.path))) return 'some';
+  return 'none';
+}
+function exportToggle(e, parent) {
+  if (!parent) {  // a top-level file or folder: all or nothing
+    const on = exportState(e) === 'none';
+    for (const c of e.children || []) exportPicked.delete(c.path);
+    if (on) exportPicked.add(e.path); else exportPicked.delete(e.path);
+  } else if (exportPicked.has(parent.path)) {  // untick one thing in a ticked folder: tick the rest
+    exportPicked.delete(parent.path);
+    for (const c of parent.children) if (c.path !== e.path) exportPicked.add(c.path);
+  } else {
+    if (exportPicked.has(e.path)) exportPicked.delete(e.path); else exportPicked.add(e.path);
+    if (parent.children.every((c) => exportPicked.has(c.path))) {  // everything in it: just the folder
+      for (const c of parent.children) exportPicked.delete(c.path);
+      exportPicked.add(parent.path);
+    }
+  }
+  drawExport();
+}
+function exportTotals() {
+  let files = 0, size = 0;
+  for (const e of exportTree.entries) {
+    const st = exportState(e);
+    if (st === 'all') { files += e.files; size += e.size; }
+    else if (st === 'some') for (const c of e.children) if (exportPicked.has(c.path)) { files += c.files; size += c.size; }
+  }
+  return { files, size };
+}
+function exportRow(e, parent) {
+  const st = parent ? (exportPicked.has(parent.path) || exportPicked.has(e.path) ? 'all' : 'none') : exportState(e);
+  const box = el('input', { type: 'checkbox', 'aria-label': `Include ${e.path}`, onchange: () => exportToggle(e, parent) });
+  box.checked = st === 'all';
+  box.indeterminate = st === 'some';
+  const canOpen = !parent && e.dir && e.children && e.children.length;
+  const open = canOpen ? el('button', { class: 'small-btn', 'aria-label': `${exportOpen.has(e.path) ? 'Close' : 'Open'} ${e.name}`,
+    'aria-expanded': exportOpen.has(e.path) ? 'true' : 'false',
+    onclick: () => { if (exportOpen.has(e.path)) exportOpen.delete(e.path); else exportOpen.add(e.path); drawExport(); } },
+  exportOpen.has(e.path) ? '▾' : '▸') : el('span', { style: 'display: inline-block; width: 28px;' });
+  return el('li', { class: 'mod', style: `padding: 4px 0; ${parent ? 'margin-left: 32px;' : ''}` },
+    parent ? null : open, box,
+    el('div', { class: 'grow' }, el('span', { class: 'title' }, (e.dir ? '📁 ' : '') + e.name)),
+    el('span', { class: 'count' }, `${e.dir ? `${e.files.toLocaleString()} file${e.files === 1 ? '' : 's'} · ` : ''}${fmtBytes(e.size)}`));
+}
+function drawExport() {
+  const area = $('export-area');
+  const t = exportTree;
+  const keep = (id) => ($(id) ? $(id).value : null);
+  const name = keep('ex-name') ?? t.name, version = keep('ex-version') ?? t.version, summary = keep('ex-summary') ?? t.summary;
+  const rows = [];
+  for (const e of t.entries) {
+    rows.push(exportRow(e));
+    if (exportOpen.has(e.path)) for (const c of e.children || []) rows.push(exportRow(c, e));
+  }
+  const tot = exportTotals();
+  const note = el('p', { class: 'muted', id: 'ex-note', style: 'font-size: 13px;' });
+  const go = el('button', { class: 'primary', disabled: tot.files ? null : '' }, 'Export');
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    note.textContent = 'Making the .mrpack…';
+    try {
+      const r = await call('POST', '/api/export-modpack', { paths: [...exportPicked], name: $('ex-name').value, version: $('ex-version').value, summary: $('ex-summary').value });
+      note.textContent = `Saved ${r.file} in the exports folder`;
+    } catch (e) { note.textContent = e.message; }
+    go.disabled = false;
+  });
+  const field = (id, label, value, placeholder) => el('label', {}, label, el('input', { id, type: 'text', value, placeholder }));
+  area.replaceChildren(exportBack(), el('h2', {}, 'Export modpack'),
+    el('div', { class: 'grid2' }, field('ex-name', 'Name', name, 'Modpack name'), field('ex-version', 'Version', version, '1.0.0')),
+    el('label', { style: 'display: grid; gap: 4px; font-size: 13px; color: var(--muted); margin-top: 8px;' }, 'Summary (optional)',
+      el('input', { id: 'ex-summary', type: 'text', value: summary, placeholder: 'What this modpack is' })),
+    el('h3', { style: 'margin-top: 14px;' }, 'What goes in'),
+    el('p', { class: 'muted', style: 'margin-top: 0; font-size: 13px;' },
+      'Tick the files and folders to include; open a folder (▸) to pick only some of it. Mods, resource packs and shaders that are on Modrinth '
+      + 'are listed in the file (downloaded when it is imported); everything else is packed in. Turned-off mods are never included.'),
+    el('ul', { id: 'export-tree' }, ...rows),
+    el('div', { class: 'row', style: 'margin-top: 10px; align-items: center;' }, go,
+      el('span', { class: 'muted', id: 'ex-total' }, `${tot.files.toLocaleString()} file${tot.files === 1 ? '' : 's'} · ${fmtBytes(tot.size)}`)), note);
+}
+
 // ---------- live updates ----------
 // Every second the page gets MC Helper's list of what happened lately (numbered), and
 // reloads only those parts: the installed list, packs, icons, queue, accounts, worlds.
@@ -1377,7 +1473,7 @@ function packIcon(folder) {
 
 // ---------- keyboard shortcuts ----------
 // Esc = Back (closes the open screen, like its ← Back button), / = jump to the search box.
-const OVERLAYS = ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area', 'account-area'];
+const OVERLAYS = ['details', 'skin-area', 'elsewhere-area', 'chooser-area', 'newpack-area', 'queue-area', 'account-area', 'export-area'];
 document.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
   if (e.key === 'Escape') {

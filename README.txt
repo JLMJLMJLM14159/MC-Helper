@@ -119,8 +119,12 @@ MANAGING A MODPACK (the Pack tab)
 - Worlds: back up (zips in game\backups), restore (as a copy - never
   overwrites), delete (moved to game\deleted-worlds).
 - Screenshots, and the multiplayer server list (close Minecraft first).
-- Export .mrpack (saved in the exports folder) to share or upload to
-  Modrinth. (Import .mrpack is in "Choose modpack...".)
+- Export .mrpack... (saved in the exports folder) to share or upload to
+  Modrinth. Like the Modrinth app, it shows the modpack's folder: tick the
+  files and folders to include (open a folder to pick only some of it, e.g.
+  one world from saves), and set the name, version and summary. Mods,
+  config, resource packs and shaders are ticked to start with; your choice is
+  remembered for next time. (Import .mrpack is in "Choose modpack...".)
 
 MODS
 ----
