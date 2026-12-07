@@ -177,7 +177,10 @@ def list_mods(mods_dir: Path, *, mc_version: str, loader: str) -> List[dict]:
                 f = _primary_file(new)
                 entry["update"] = {"version_id": new["id"], "version_number": new.get("version_number"),
                                    "file_url": f["url"], "filename": f["filename"], "size": f.get("size"),
-                                   "sha1": (f.get("hashes") or {}).get("sha1")}
+                                   "sha1": (f.get("hashes") or {}).get("sha1"),
+                                   # mods the new version needs (installed with the update if missing)
+                                   "requires": [d["project_id"] for d in new.get("dependencies") or []
+                                                if d.get("dependency_type") == "required" and d.get("project_id")]}
         out.append(entry)
     out.sort(key=lambda m: m["title"].lower())
     return out
@@ -249,6 +252,8 @@ def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None, s
     pending = [m for m in list_mods(mods_dir, mc_version=mc_version, loader=loader)
                if m["update"] and not m["disabled"] and m["project_id"] not in skip
                and (only is None or m["file"] in only)]
+    needed: List[str] = []  # mods the new versions need that aren't installed
+    installed = _installed_project_ids(mods_dir) if pending else set()
     for m in pending:
         up = m["update"]
         new_name = _download({"url": up["file_url"], "filename": up["filename"], "size": up.get("size"),
@@ -258,6 +263,13 @@ def update_all(mods_dir: Path, *, mc_version: str, loader: str, progress=None, s
         count += 1
         if progress:
             progress(f"Updating {m['title']}…", count, len(pending))
+        needed += [pid for pid in up.get("requires") or [] if pid not in installed and pid not in needed]
+    # Like a fresh install: what the new versions need comes too (with what *that* needs).
+    seen: Set[str] = set()
+    for pid in needed:
+        install(mods_dir, pid, mc_version=mc_version, loader=loader, _seen=seen, _installed=installed,
+                progress=(lambda lbl, d, t: progress(f"Adding what the update needs: {lbl}", count, len(pending)))
+                if progress else None)
     return count
 
 

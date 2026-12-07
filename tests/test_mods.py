@@ -216,6 +216,25 @@ class ModsTests(unittest.TestCase):
         self.assertEqual(mods.update_all(self.dir, **P), 1)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["fabric-api-1.jar", "sodium-2.jar"])
 
+    def test_update_brings_mods_the_new_version_needs(self):
+        """Like a fresh install: a new version that needs another mod gets it (and what that needs)."""
+        mods.install(self.dir, "sodium", **P)  # (sodium 1 needs fabric-api)
+        self.mr.add("deeper", "Deeper", "de-1", "deeper-1.jar", b"DE")
+        self.mr.add("newdep", "New Dep", "nd-1", "newdep-1.jar", b"ND", deps=["deeper"])
+        self.mr.add("offdep", "Off Dep", "od-1", "offdep-1.jar", b"OD")
+        mods.install(self.dir, "offdep", **P)
+        (self.dir / "offdep-1.jar").rename(self.dir / "offdep-1.jar.disabled")  # turned off on purpose
+        self.mr.add("sodium", "Sodium", "so-2", "sodium-2.jar", b"SO2", deps=["api", "newdep", "offdep"])
+        listed = {m["file"]: m for m in mods.list_mods(self.dir, **P)}
+        self.assertEqual(listed["sodium-1.jar"]["update"]["requires"], ["api", "newdep", "offdep"])
+        seen = []
+        self.assertEqual(mods.update_all(self.dir, progress=lambda *a: seen.append(a[0]), **P), 1)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         ["deeper-1.jar", "fabric-api-1.jar", "newdep-1.jar", "offdep-1.jar.disabled", "sodium-2.jar"],
+                         "new needs added; what you have (even turned off) left alone")
+        self.assertTrue(any("needs" in s for s in seen), "the bar says what's being added")
+        self.assertEqual(mods.update_all(self.dir, **P), 0, "nothing left to do")
+
     def test_search(self):
         hits = mods.search("sod", **P)
         self.assertEqual([h["project_id"] for h in hits], ["sodium"])

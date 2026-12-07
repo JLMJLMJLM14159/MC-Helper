@@ -58,7 +58,10 @@ MODS, RESOURCE PACKS, SHADERS, DATA PACKS
 Tabs under the Play button. Each shows what's installed in the selected
 modpack and lets you browse Modrinth: leave the search box empty to see the
 most popular, pick a sort, and use the page numbers to see everything.
-- Mods go in mods\ (required dependencies are added automatically).
+- Mods go in mods\ (required dependencies are added automatically - also
+  when an update needs a mod it didn't need before; mods you turned off
+  stay off). Mods from CurseForge links don't list what they need: check
+  the mod's page.
 - Resource packs go in resourcepacks\, shaders in shaderpacks\.
   Shaders need Iris (Fabric/NeoForge) or Oculus (Forge); the Shaders tab
   offers to install it.
