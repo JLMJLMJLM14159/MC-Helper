@@ -143,6 +143,12 @@ MODS
   and keeps icons in game\icon-cache. Only the update check asks Modrinth
   each time ("Checking for updates..." until it's done).
 - Search has a category menu (Optimization, Adventure, 16x ...).
+- Modrinth links: paste a link (https://modrinth.com/mod/sodium, a modpack,
+  resource pack, shader or data pack) into the box under the search, or
+  straight into the search box, and it shows that project with its Install
+  button and whether it fits your modpack. A link to one version
+  (.../version/0.6.0) also offers "Install 0.6.0". Either box takes a
+  CurseForge link too.
 - CurseForge: Settings -> "Search on: CurseForge". Searching then opens
   CurseForge's own search in a new tab (filtered to your modpack's version and
   loader). Copy the address of what you want, paste it under "Browse

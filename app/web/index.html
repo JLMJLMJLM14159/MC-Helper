@@ -426,6 +426,13 @@
       <select id="category" aria-label="Category"><option value="">All categories</option></select>
       <button id="search-btn">Search</button>
     </div>
+    <div id="mr-box">
+      <div class="row" style="margin-top: 8px;">
+        <input id="mr-link" type="text" placeholder="…or paste a Modrinth link (https://modrinth.com/mod/…)" aria-label="Modrinth link">
+        <button id="mr-look">Look up</button>
+      </div>
+      <div id="mr-result" style="margin-top: 8px;"></div>
+    </div>
     <div id="cf-box" hidden></div>
     <ul id="results" style="margin-top: 10px;"></ul>
     <p id="results-note" class="muted"></p>
@@ -988,6 +995,34 @@ function renderPager(current, pages) {
   nav.append(btn('›', current + 1, { label: 'Next page', disabled: current >= pages }));
 }
 
+// One Modrinth project in a list (search results, or a pasted link).
+function modrinthRow(r, k) {
+  if (r.worldgen) worldgenIds.add(r.project_id);
+  if (k === 'datapack') {  // every modpack: into one world (or kept for a new one)
+    const sub = el('div', { class: 'sub' }, r.description);
+    const extra = r.worldgen ? el('div', { class: 'sub badge up' }, 'Terrain pack — best used in a new world') : null;
+    const toNew = el('button', {}, 'Use in a new world');
+    toNew.addEventListener('click', async () => { toNew.disabled = true; if ((await contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'new', title: r.title }))?.queued) toNew.textContent = 'Queued'; });
+    const toWorld = el('button', { class: 'primary' }, 'Add to a world…');
+    toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world', title: r.title }));
+    return el('li', { class: 'mod', 'data-pid': r.project_id }, icon(r.icon_url),
+      el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), sub, extra),
+      r.installed ? el('span', { class: 'badge ok', title: 'Already in this modpack (a world, or kept for a new world) — you can add it to more worlds' }, '✓ Installed') : null,
+      el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toWorld, toNew, elsewhereFor(k, r.project_id, 'Elsewhere…'));
+  }
+  const btn = el('button', { class: 'install-btn' }, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
+  if (r.installed && k !== 'modpack') btn.disabled = true;
+  btn.addEventListener('click', () => {
+    btn.disabled = true; btn.textContent = 'Installing…';
+    (k === 'modpack' ? contentAction('POST', '/api/install-modpack', { project_id: r.project_id, title: r.title })
+      : contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, title: r.title }))
+      .then((res) => { if (res && res.queued) btn.textContent = `Queued (#${res.position})`; });
+  });
+  return el('li', { class: 'mod', 'data-pid': r.project_id }, icon(r.icon_url),
+    el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), el('div', { class: 'sub' }, r.description)),
+    el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn, elsewhereFor(k, r.project_id, 'Elsewhere…'));
+}
+
 async function search(p = 1) {
   if (typeof searchSource !== 'undefined' && searchSource === 'curseforge') { renderCurse(kind); return; }
   showModrinthBrowse();
@@ -1003,33 +1038,7 @@ async function search(p = 1) {
     if (k !== kind) return;
     const list = $('results');
     list.replaceChildren();
-    for (const r of res.hits) {
-      if (r.worldgen) worldgenIds.add(r.project_id);
-      if (k === 'datapack') {  // every modpack: into one world (or kept for a new one)
-        const sub = el('div', { class: 'sub' }, r.description);
-        const extra = r.worldgen ? el('div', { class: 'sub badge up' }, 'Terrain pack — best used in a new world') : null;
-        const toNew = el('button', {}, 'Use in a new world');
-        toNew.addEventListener('click', async () => { toNew.disabled = true; if ((await contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'new', title: r.title }))?.queued) toNew.textContent = 'Queued'; });
-        const toWorld = el('button', { class: 'primary' }, 'Add to a world…');
-        toWorld.addEventListener('click', () => contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, target: 'world', title: r.title }));
-        list.append(el('li', { class: 'mod' }, icon(r.icon_url),
-          el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), sub, extra),
-          r.installed ? el('span', { class: 'badge ok', title: 'Already in this modpack (a world, or kept for a new world) — you can add it to more worlds' }, '✓ Installed') : null,
-          el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), toWorld, toNew, elsewhereFor(k, r.project_id, 'Elsewhere…')));
-        continue;
-      }
-      const btn = el('button', { class: 'install-btn' }, k === 'modpack' ? 'Install modpack' : r.installed ? 'Installed' : 'Install');
-      if (r.installed && k !== 'modpack') btn.disabled = true;
-      btn.addEventListener('click', () => {
-        btn.disabled = true; btn.textContent = 'Installing…';
-        (k === 'modpack' ? contentAction('POST', '/api/install-modpack', { project_id: r.project_id, title: r.title })
-          : contentAction('POST', '/api/install', { kind: k, project_id: r.project_id, title: r.title }))
-          .then((res) => { if (res && res.queued) btn.textContent = `Queued (#${res.position})`; });
-      });
-      list.append(el('li', { class: 'mod', 'data-pid': r.project_id }, icon(r.icon_url),
-        el('div', { class: 'grow' }, el('div', { class: 'title clickable', onclick: () => openDetails(r.project_id, k) }, r.title), el('div', { class: 'sub' }, r.description)),
-        el('span', { class: 'count', title: `${r.downloads} downloads` }, `⬇ ${fmtCount(r.downloads)}`), btn, elsewhereFor(k, r.project_id, 'Elsewhere…')));
-    }
+    for (const r of res.hits) list.append(modrinthRow(r, k));
     $('results-note').textContent = res.hits.length ? `${res.total.toLocaleString()} results` : 'Nothing found.';
     renderPager(res.page, res.pages);
     window.scrollTo && p !== 1 && $('results').scrollIntoView({ block: 'start' });
@@ -1040,6 +1049,7 @@ async function search(p = 1) {
 
 function newSearch() {
   query = $('q').value.trim();
+  if (typeof modrinthLink === 'function' && modrinthLink(query)) return;  // a pasted Modrinth link: look it up
   if (typeof searchSource !== 'undefined' && searchSource === 'curseforge') { openCurseSearch(); return; }
   search(1);
 }

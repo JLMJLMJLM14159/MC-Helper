@@ -691,6 +691,25 @@ def get_cf_lookup(query, body):
                 pack={"name": pack.get("name"), "mc_version": pack.get("mc_version"), "loader": pack.get("loader")})
 
 
+@api("GET", "/api/mr/lookup")
+@_guarded
+def get_mr_lookup(query, body):
+    """A pasted Modrinth link: the project (and version, if the link names one), and whether it fits."""
+    import mr_link
+    info = mr_link.lookup(str(query.get("link") or ""))
+    sel = packs_api.selected()
+    pack = sel[1] if sel else {}
+    if info["kind"] != "modpack":
+        if not pack:
+            raise ValueError(packs_api.NO_PACK)
+        pack_dir = sel[2]
+        info["installed"] = info["project_id"] in mods.installed_project_ids(pack_dir, kind=info["kind"], loader=pack["loader"])
+        info["fit_note"] = mr_link.fit_note(info, pack["mc_version"], pack["loader"])
+        info["version_fit_note"] = mr_link.fit_note(info, pack["mc_version"], pack["loader"], of_version=True)
+    info["pack"] = {"name": pack.get("name"), "mc_version": pack.get("mc_version"), "loader": pack.get("loader")}
+    return info
+
+
 @api("POST", "/api/cf/install")
 def post_cf_install(query, body):
     kind = str(body.get("kind") or "mod")

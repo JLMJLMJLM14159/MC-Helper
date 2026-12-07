@@ -1595,6 +1595,7 @@ function openCurseSearch() {
 
 function showModrinthBrowse() {
   $('cf-box').hidden = true;
+  $('mr-box').hidden = false;
   $('browse-title').textContent = 'Browse Modrinth';
   for (const id of ['sort', 'category', 'results', 'results-note', 'pager']) $(id).hidden = false;
   $('q').placeholder = $('q').placeholder.replace('Search CurseForge', 'Search Modrinth');
@@ -1602,6 +1603,7 @@ function showModrinthBrowse() {
 
 function renderCurse(k) {
   $('browse-title').textContent = 'Browse CurseForge';
+  $('mr-box').hidden = true;
   for (const id of ['sort', 'category', 'results', 'results-note', 'pager']) $(id).hidden = true;
   const pack = state.pack;
   $('q').placeholder = `Search CurseForge for a ${KIND_WORDS[k]}` + (pack && k !== 'modpack' ? ` (${pack.mc_version}${k === 'mod' ? ' · ' + (LOADER_LABELS[pack.loader] || pack.loader) : ''})` : '') + ' — opens CurseForge';
@@ -1612,7 +1614,7 @@ function renderCurse(k) {
   const link = el('input', { id: 'cf-link', type: 'text', placeholder: 'https://www.curseforge.com/minecraft/' + CF_CLASS[k] + '/…' });
   const look = el('button', { class: 'primary' }, 'Look up');
   const out = el('div', { id: 'cf-result', style: 'margin-top: 10px;' });
-  look.addEventListener('click', () => curseLookup(link.value, k, out));
+  look.addEventListener('click', () => (isModrinthLink(link.value) ? mrLookup(link.value, out) : curseLookup(link.value, k, out)));
   link.addEventListener('keydown', (e) => { if (e.key === 'Enter') look.click(); });
   link.addEventListener('paste', () => setTimeout(() => look.click(), 0));
   box.replaceChildren(el('div', { class: 'banner', style: 'margin-top: 10px;' },
@@ -1622,6 +1624,58 @@ function renderCurse(k) {
     el('p', { style: 'margin: 0 0 6px;' }, el('b', {}, '2. '), 'Copy the address of the page you want and paste it here:'),
     el('div', { class: 'row' }, link, look)), out);
 }
+
+// ---------- a pasted Modrinth link (like the CurseForge box) ----------
+const isModrinthLink = (t) => /(^|[/.])modrinth\.com\/(mod|modpack|resourcepack|shader|datapack|plugin|project)\/[^/?#\s]+/i.test(String(t || '').trim());
+const isCurseLink = (t) => /curseforge\.com\/minecraft\//i.test(String(t || '').trim());
+
+// Called with what was typed in the search box: true when it was a link (and is being looked up).
+function modrinthLink(text) {
+  if (!isModrinthLink(text)) return false;
+  $('mr-box').hidden = false;
+  $('mr-link').value = text;
+  mrLookup(text, $('mr-result'));
+  return true;
+}
+
+async function mrLookup(text, out) {
+  text = String(text || '').trim();
+  if (!text) return;
+  if (isCurseLink(text)) { curseLookup(text, kind, out); return; }  // works here too
+  out.replaceChildren(el('p', { class: 'muted' }, 'Looking it up…'));
+  let r;
+  try { r = await call('GET', `/api/mr/lookup?link=${encodeURIComponent(text)}`); }
+  catch (e) { out.replaceChildren(el('p', { class: 'fit-note' }, e.message)); return; }
+  const k = r.kind;
+  const row = modrinthRow(r, k);
+  row.classList.add('mr-card');
+  row.querySelector('.title').append(' ', el('span', { class: 'chip' }, KIND_WORDS[k] || k));
+  if (r.fit_note && k !== 'modpack') row.querySelectorAll('button').forEach((b) => { if (!/Elsewhere/.test(b.textContent)) b.disabled = true; });
+  const extra = [];
+  if (r.version) {  // the link named one version
+    const v = r.version;
+    const vb = el('button', { class: 'primary' }, `Install ${v.version_number || 'this version'}`);
+    vb.disabled = Boolean(r.version_fit_note);
+    vb.addEventListener('click', async () => {
+      vb.disabled = true;
+      const res = k === 'modpack'
+        ? await contentAction('POST', '/api/install-modpack', { project_id: r.project_id, version_id: v.id, title: r.title })
+        : await contentAction('POST', '/api/install-version', { kind: k, version_id: v.id });
+      vb.textContent = res && res.queued ? `Queued (#${res.position})` : res ? 'Installing…' : `Install ${v.version_number || 'this version'}`;
+      if (!res) vb.disabled = false;
+    });
+    extra.push(el('div', { class: 'row', style: 'margin-top: 6px;' },
+      el('span', { class: 'muted', style: 'font-size: 13px;' }, `The link is for version ${v.version_number || v.name}${v.size ? ' · ' + fmtBytes(v.size) : ''}:`), vb,
+      r.version_fit_note ? el('span', { class: 'fit-note' }, r.version_fit_note + (r.fit_note ? '' : ' Use Install for the version that fits.')) : null));
+  }
+  if (r.fit_note) extra.push(el('p', { class: 'fit-note', style: 'margin: 6px 0 0;' }, r.fit_note + (r.pack && r.pack.name ? ` (${r.pack.name})` : '')));
+  out.replaceChildren(el('ul', {}, row), ...extra,
+    safeUrl(r.url) ? el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', style: 'font-size: 13px;' }, 'Open on Modrinth') : null);
+}
+
+$('mr-look').addEventListener('click', () => mrLookup($('mr-link').value, $('mr-result')));
+$('mr-link').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('mr-look').click(); });
+$('mr-link').addEventListener('paste', () => setTimeout(() => $('mr-look').click(), 0));
 
 async function curseLookup(text, k, out) {
   if (!text.trim()) return;

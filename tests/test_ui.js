@@ -1262,6 +1262,44 @@ const tests = {
         { kind: 'mod', project_id: 238222, file_id: 2, name: 'jei-1.21.1-fabric-19.64.jar', size: 1415600, title: 'Just Enough Items (JEI)' });
     });
   },
+  async 'Modrinth: paste a link (in the link box or the search box), install it or the version it names'() {
+    await withPage(state(), async (page, posts) => {
+      const answer = (link) => link.includes('/mod/sodium/version/')
+        ? { project_id: 'AANobbMI', slug: 'sodium', title: 'Sodium', description: 'Fast', icon_url: null, downloads: 100, kind: 'mod', installed: false,
+          url: 'https://modrinth.com/mod/sodium', fit_note: null, version_fit_note: "This version isn't made for Minecraft 1.21.1.",
+          version: { id: 'v26', version_number: '0.8.0', game_versions: ['26.3'], loaders: ['fabric'], size: 1048576 * 2 }, pack: { name: 'Survival+' } }
+        : link.includes('modpack')
+          ? { project_id: 'fo1', slug: 'fo', title: 'Fabulously Optimized', description: 'Pack', icon_url: null, downloads: 9, kind: 'modpack', url: 'https://modrinth.com/modpack/fo',
+            version: { id: 'fov6', version_number: '6.2.0', game_versions: ['1.21.1'], loaders: ['fabric'] }, pack: {} }
+          : { project_id: 'AANobbMI', slug: 'sodium', title: 'Sodium', description: 'Fast', icon_url: null, downloads: 100, kind: 'mod', installed: false,
+            url: 'https://modrinth.com/mod/sodium', fit_note: null, version_fit_note: null, version: null, pack: { name: 'Survival+' } };
+      const asked = [];
+      await page.route('**/api/mr/lookup**', (r) => { const link = new (require('url').URL)(r.request().url()).searchParams.get('link'); asked.push(link); r.fulfill({ contentType: 'application/json', body: JSON.stringify(answer(link)) }); });
+      await page.locator('#mr-link').waitFor({ timeout: 4000 });
+      await page.locator('#mr-link').fill('https://modrinth.com/mod/sodium');
+      await page.locator('#mr-box').getByRole('button', { name: 'Look up' }).click();
+      await page.locator('#mr-result .mr-card').waitFor({ timeout: 3000 }).catch(async (e) => { throw new Error(e.message + ' HTML: ' + await page.locator('#mr-box').innerHTML()); });
+      await page.locator('#mr-result').getByRole('button', { name: 'Install', exact: true }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install').body, { kind: 'mod', project_id: 'AANobbMI', title: 'Sodium' });
+
+      // A version link that doesn't fit: that button is off, the normal Install still works.
+      await page.locator('#q').fill('https://modrinth.com/mod/sodium/version/0.8.0');
+      await page.locator('#q').press('Enter');
+      await page.getByText("This version isn't made for Minecraft 1.21.1.", { exact: false }).waitFor({ timeout: 3000 });
+      assert.ok(await page.getByRole('button', { name: 'Install 0.8.0' }).isDisabled());
+      assert.ok(await page.locator('#mr-result').getByText('2.0 MB', { exact: false }).count());
+      assert.ok(!(await page.locator('#mr-result').getByRole('button', { name: 'Install', exact: true }).isDisabled()));
+      assert.strictEqual(asked.at(-1), 'https://modrinth.com/mod/sodium/version/0.8.0', 'the search box looked the link up instead of searching');
+
+      // A modpack version link installs that version.
+      await page.locator('#mr-link').fill('https://modrinth.com/modpack/fo/version/6.2.0');
+      await page.locator('#mr-link').press('Enter');
+      await page.getByRole('button', { name: 'Install 6.2.0' }).click();
+      await page.waitForTimeout(300);
+      assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body, { project_id: 'fo1', version_id: 'fov6', title: 'Fabulously Optimized' });
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });
