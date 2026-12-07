@@ -63,6 +63,23 @@ class LookupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no version"):
             mr_link.lookup("https://modrinth.com/mod/sodium/version/fo-1")  # another project's version
 
+    def test_unlisted_project_and_unlisted_version(self):
+        """Unlisted = hidden from search and the versions list, but Modrinth still answers for its link."""
+        import json
+        from test_mods import version
+        hidden = version("hid-9", "sodium", "sodium-hidden.jar", b"H")
+        hidden["version_number"] = "0.9-secret"
+        fake = self.mr
+
+        def submit(method, url, headers, body, timeout=120, meter=None):
+            if url.endswith("/project/sodium/version/0.9-secret"):
+                return 200, {}, json.dumps(hidden).encode()
+            return fake(method, url, headers, body, timeout=timeout, meter=meter)
+        mods.SUBMIT = submit
+        r = mr_link.lookup("https://modrinth.com/mod/sodium/version/0.9-secret")
+        self.assertEqual(r["version"]["id"], "hid-9")
+        self.assertNotIn("hid-9", [v["id"] for v in fake.versions["sodium"]], "not in the list")
+
     def test_unknown_and_plugins(self):
         with self.assertRaisesRegex(ValueError, "nothing called"):
             mr_link.lookup("https://modrinth.com/mod/nope")
