@@ -49,12 +49,6 @@ def _version(slug: str, project_id: str, ver: str) -> Optional[dict]:
             return v
     except mods.NotFound:
         pass
-    try:  # by version number, straight from Modrinth (also finds unlisted versions, which the list leaves out)
-        v = mods._api("GET", f"/project/{slug}/version/{ver}")
-        if v.get("project_id") == project_id and v.get("id"):
-            return v
-    except mods.NotFound:
-        pass
     for v in mods._api("GET", f"/project/{slug}/version"):  # links often use the version number
         if ver in (v.get("id"), v.get("version_number")):
             return v
