@@ -1179,6 +1179,32 @@ async function importMrpack(file) {
   poll();
 }
 
+// ---------- "Add a file…": a file from your PC into the folder it belongs in ----------
+const ADD_FOLDER_WORDS = { mod: 'mods', resourcepack: 'resource packs', shader: 'shaders', datapack: 'data packs (for new worlds)' };
+async function addFile(file) {
+  const note = $('add-file-note');
+  note.hidden = false;
+  note.className = 'muted';
+  note.textContent = `Adding ${file.name}…`;
+  try {
+    const res = await fetch(`/api/add-file?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', headers: { 'X-MC-Helper': '1', 'Content-Type': 'application/octet-stream' }, body: file });
+    let data = {};
+    try { data = await res.json(); } catch (_) {}
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    note.className = 'fit-note ok';
+    note.textContent = `✓ ${data.replaced ? 'Replaced' : 'Added'} ${data.file} — it's a ${data.label}, so it went into ${ADD_FOLDER_WORDS[data.kind] || data.folder}.`
+      + (data.kind === 'datapack' ? ' In Minecraft: Create World → More → Data Packs, and drag it in (“Show files” on the Data packs tab opens the folder).' : '');
+    loadMods();
+  } catch (e) {
+    note.className = 'fit-note';
+    note.textContent = `✗ ${e.message}`;
+  }
+}
+const addFileInput = filePicker('.jar,.zip,.mrpack', addFile);
+document.body.append(addFileInput);
+$('add-file').addEventListener('click', () => addFileInput.click());
+
 // ---------- choose modpack ----------
 function openChooser() {
   showOverlay('chooser-area');

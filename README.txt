@@ -136,6 +136,11 @@ MODS
   shaders and data packs (with the world each one is in). Each has its own
   Update and Remove buttons; "Add ..." jumps to that tab to browse for more.
   The other tabs list only their own kind.
+- "Add a file..." (next to Update all): pick a file on your PC and MC Helper
+  looks inside to see what it is, then copies it into mods, resourcepacks,
+  shaderpacks or new-world-datapacks. It says no (and why) if it's none of
+  those, or if it's a mod for a different loader (e.g. a Forge mod in a
+  Fabric pack). Modpacks go through "Import .mrpack / CurseForge zip".
 - "Turn off" a mod without deleting it (it's renamed to .jar.disabled).
 - Each mod, resource pack, shader or data pack with a newer version has its
   own "Update" button (hover it to see the new version); Update all does them

@@ -1343,6 +1343,26 @@ const tests = {
       assert.deepStrictEqual(posts.find((p) => p.path === '/api/install-modpack').body, { project_id: 'fo1', version_id: 'fov6', title: 'Fabulously Optimized' });
     });
   },
+  async 'Add a file…: picks a file, says where it went, or why not'() {
+    await withPage(state(), async (page) => {
+      const sent = [];
+      let answer = { status: 200, body: { kind: 'resourcepack', label: 'resource pack', file: 'faithful.zip', folder: 'resourcepacks', replaced: false } };
+      await page.route('**/api/add-file**', async (r) => {
+        sent.push({ name: new (require('url').URL)(r.request().url()).searchParams.get('name'), size: (r.request().postDataBuffer() || Buffer.alloc(0)).length });
+        await r.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) });
+      });
+      const pick = async (name) => {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add a file…' }).click()]);
+        await chooser.setFiles({ name, mimeType: 'application/zip', buffer: Buffer.from('PK-fake-file') });
+      };
+      await pick('faithful.zip');
+      await page.getByText("✓ Added faithful.zip — it's a resource pack, so it went into resource packs.").waitFor({ timeout: 3000 });
+      assert.deepStrictEqual(sent[0], { name: 'faithful.zip', size: 12 });
+      answer = { status: 400, body: { error: "stuff.zip isn't a mod, resource pack, shader or data pack — nothing inside says what it is" } };
+      await pick('stuff.zip');
+      await page.getByText("✗ stuff.zip isn't a mod, resource pack, shader or data pack").waitFor({ timeout: 3000 });
+    });
+  },
   async 'errors are shown'() {
     await withPage(state({ error: 'Sign-in expired — click Sign in again' }), async (page) => {
       await page.getByText('Sign-in expired').waitFor({ timeout: 3000 });

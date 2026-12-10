@@ -847,6 +847,45 @@ def post_import_modpack(query, body):
     return _background("Importing the modpack…", work)
 
 
+MAX_ADD_FILE = 2 * 1024 ** 3  # 2 GB: far bigger than any mod or pack
+
+
+def _receive(stream, length: int, path) -> None:
+    left = length
+    with open(path, "wb") as out:
+        while left > 0:
+            chunk = stream.read(min(left, 1024 * 1024))
+            if not chunk:
+                raise ValueError("The upload stopped part-way — try again")
+            out.write(chunk)
+            left -= len(chunk)
+
+
+@raw_api("POST", "/api/add-file")
+def post_add_file(query, stream, length):
+    """A file you picked on your PC: copied into mods, resourcepacks, shaderpacks or the data
+    packs folder, whichever it is; refused (with why) if it's none of them."""
+    name = str(query.get("name") or "")
+    if length > MAX_ADD_FILE:
+        return 400, {"error": f"{name or 'That file'} is too big to be a mod or pack"}
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    path = UPLOADS / f"add-{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        _receive(stream, length, path)
+        with _lock:
+            pack_dir, p = _pack()
+            r = mods.add_file(pack_dir, path, name, loader=p["loader"])
+    except (mods.ModError, ValueError) as e:
+        return 400, {"error": str(e)}
+    except PermissionError:
+        return 400, {"error": "A file is in use — close Minecraft first"}
+    finally:
+        path.unlink(missing_ok=True)
+    import changes
+    changes.note("content")
+    return 200, dict(r, label=mods.KIND_LABELS[r["kind"]])
+
+
 @raw_api("POST", "/api/import-modpack-file")
 def post_import_modpack_file(query, stream, length):
     """The .mrpack file itself as the request body, saved to disk as it arrives."""

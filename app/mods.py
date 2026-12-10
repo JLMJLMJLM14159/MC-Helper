@@ -822,3 +822,68 @@ def warnings(mods_dir: Path, loader: Optional[str] = None) -> List[dict]:
         p["mod"] = (projects.get(p["mod_id"]) or {}).get("title", p["mod_id"])
         p["other"] = (projects.get(p["other_id"]) or {}).get("title", p["other_id"])
     return sorted(problems, key=lambda p: (p["type"], p["mod"].lower(), p["other"].lower()))
+
+
+# ---------------------------------------------------------------------------
+# "Add a file…": a file from your PC goes into the right folder (or is refused)
+# ---------------------------------------------------------------------------
+
+import zipfile
+
+KIND_LABELS = {"mod": "mod", "resourcepack": "resource pack", "shader": "shader", "datapack": "data pack"}
+_MOD_INFO = {"fabric.mod.json": "fabric", "quilt.mod.json": "quilt", "META-INF/mods.toml": "forge",
+             "META-INF/neoforge.mods.toml": "neoforge", "mcmod.info": "forge"}
+_LOADS = {"fabric": {"fabric"}, "quilt": {"quilt", "fabric"}, "forge": {"forge"}, "neoforge": {"neoforge", "forge"}}
+
+
+def classify_file(path: Path, name: str, loader: str) -> str:
+    """mod / resourcepack / shader / datapack, or ModError saying why it's none of them (or won't work here)."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".mrpack":
+        raise ModError(f"{name} is a modpack — use “Import .mrpack / CurseForge zip” (in the modpack list) for it")
+    if ext not in (".jar", ".zip"):
+        raise ModError(f"{name} isn't a mod, resource pack, shader or data pack (those are .jar or .zip files)")
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+    except (zipfile.BadZipFile, OSError):
+        raise ModError(f"{name} isn't a mod, resource pack, shader or data pack (it isn't a proper .{ext[1:]} file)")
+    tops = {n.split("/", 1)[0] for n in names}
+    made_for = {lo for f, lo in _MOD_INFO.items() if f in names}
+    if made_for:
+        if loader == "vanilla":
+            raise ModError(f"{name} is a mod, but this modpack has no mod loader (it's plain Minecraft)")
+        if not made_for & _LOADS.get(loader, {loader}):
+            want = " or ".join(sorted(LOADER_NAMES.get(m, m.capitalize()) for m in made_for))
+            raise ModError(f"{name} is a {want} mod — this modpack uses {LOADER_NAMES.get(loader, loader)}")
+        return "mod"
+    if "manifest.json" in names and "overrides" in tops:
+        raise ModError(f"{name} is a CurseForge modpack — use “Import .mrpack / CurseForge zip” (in the modpack list) for it")
+    if "shaders" in tops:
+        return "shader"
+    if "pack.mcmeta" in names:
+        if "data" in tops and "assets" not in tops:
+            return "datapack"
+        if "assets" in tops:
+            return "resourcepack"
+    raise ModError(f"{name} isn't a mod, resource pack, shader or data pack — nothing inside says what it is")
+
+
+def add_file(pack_dir: Path, path: Path, name: str, *, loader: str) -> dict:
+    """Copy a file you picked into the folder it belongs in. {"kind", "file", "folder", "replaced"}."""
+    name = os.path.basename(name.replace("\\", "/")).strip()
+    if not name or name in (".", "..") or name.startswith("."):
+        raise ModError("That file has no usable name")
+    kind = classify_file(path, name, loader)
+    if kind == "mod" and name.lower().endswith(".zip"):
+        raise ModError(f"{name} looks like a mod but mods are .jar files — rename it to .jar if you're sure")
+    folder_name = "mods" if kind == "mod" else _kind_folder(kind, loader)
+    folder = pack_dir / folder_name
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / name
+    replaced = target.exists() or (kind == "mod" and (folder / (name + ".disabled")).exists())
+    if kind == "mod":
+        (folder / (name + ".disabled")).unlink(missing_ok=True)  # a turned-off copy: this one replaces it
+    import shutil
+    shutil.copyfile(path, target)
+    return {"kind": kind, "file": name, "folder": folder_name, "replaced": replaced}
