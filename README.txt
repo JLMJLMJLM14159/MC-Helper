@@ -283,11 +283,10 @@ GOOD TO KNOW
 - Keyboard: Esc = Back, / = search box.
 - Updating MC Helper: Settings -> "Check for updates" asks GitHub for the
   newest version and "Update now" copies it in and restarts (your modpacks,
-  worlds, settings, sign-in and access-key lock stay). While the repository is
-  private, paste a read-only GitHub token once (GitHub: Settings -> Developer
-  settings -> Fine-grained tokens, this repository only, "Contents: Read-only");
-  it's kept only in this PC's config.json. "or from a zip..." still works with
-  a mc-helper.zip. The Firefox extension is updated separately.
+  worlds, settings, sign-in and access-key lock stay). The repository is
+  public, so no GitHub token is needed (a token saved by an older version is
+  deleted from config.json). "or from a zip..." still works with a
+  mc-helper.zip. The Firefox extension is updated separately.
 - Your sign-in is good for a while; if it says "Sign-in expired", sign in again.
 - "Switch account / sign in again" (top left) lists every account you've signed
   in with: pick one and MC Helper refreshes its sign-in through Firefox (no

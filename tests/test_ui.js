@@ -1170,18 +1170,19 @@ const tests = {
       assert.ok(posts.some((p) => p.path === '/api/log/page' && p.body.text.includes('WebGL')), 'the reason goes to the Log tab');
     });
   },
-  async 'update from GitHub: private repo asks for a token, then updates and reloads'() {
+  async 'update from GitHub: no token box; updates and reloads'() {
     await withPage(state(), async (page, posts) => {
-      let hasToken = false;
-      await page.route('**/api/update/check', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(hasToken
+      let refused = true;
+      await page.route('**/api/update/check', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(!refused
         ? { latest: { sha: 'abc1234ffff', short: 'abc1234', message: 'feat: something new', date: '2026-12-02T10:00:00Z' }, current: '0000000aaaa', up_to_date: false }
-        : { error: 'The repository is private, so GitHub won\'t give it out. Make it public on GitHub, or paste a read-only GitHub token below.', private: true }) }));
-      await page.route('**/api/update/token', (r) => { hasToken = true; return r.fulfill({ contentType: 'application/json', body: '{"has_token": true}' }); });
+        : { error: 'GitHub won\'t give out the repository — is it still public?', private: true }) }));
       await page.route('**/api/update/github', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ updated: 70, version: 'abc1234', restarting: true }) }));
       await page.getByRole('button', { name: 'Check for updates' }).click();
-      await page.getByText('The repository is private').waitFor({ timeout: 3000 });
-      await page.getByPlaceholder('GitHub token (read-only)').fill('github_pat_x');
-      await page.getByRole('button', { name: 'Save token' }).click();
+      await page.getByText('is it still public?').waitFor({ timeout: 3000 });
+      assert.strictEqual(await page.getByPlaceholder(/token/i).count(), 0, 'no token box any more');
+      assert.strictEqual(await page.getByRole('button', { name: 'Save token' }).count(), 0);
+      refused = false;
+      await page.getByRole('button', { name: 'Check for updates' }).click();
       await page.getByText('New version:').waitFor({ timeout: 3000 });
       await page.getByText('feat: something new (abc1234').waitFor({ timeout: 2000 });
       await page.getByText('You have 0000000.').waitFor({ timeout: 2000 });

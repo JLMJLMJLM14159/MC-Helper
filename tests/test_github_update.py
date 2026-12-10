@@ -44,17 +44,20 @@ class GithubUpdateTests(unittest.TestCase):
     def commit(self):
         return json.dumps({"sha": SHA, "commit": {"message": "feat: something new\n\nmore", "committer": {"date": "2026-12-02T10:00:00Z"}}}).encode()
 
-    def test_private_repo_needs_a_token(self):
-        with FakeWorker({f"{API}/commits/main": (404, b'{"message": "Not Found"}')}) as w:
-            r = github_update.check()
-        self.assertTrue(r["private"])
-        self.assertIn("private", r["error"])
-        self.assertNotIn("Authorization", w.seen[0]["headers"])
-        config.save_config({"github_token": "github_pat_TEST"}, self.cfg)
+    def test_public_repo_no_token_is_ever_sent(self):
+        config.save_config({"github_token": "github_pat_OLD"}, self.cfg)  # left by an older version
         with FakeWorker({f"{API}/commits/main": (200, self.commit())}) as w:
             r = github_update.check()
-        self.assertEqual(w.seen[0]["headers"]["Authorization"], "Bearer github_pat_TEST")
+        self.assertNotIn("Authorization", w.seen[0]["headers"])
         self.assertEqual((r["latest"]["short"], r["latest"]["message"], r["up_to_date"]), (SHA[:7], "feat: something new", False))
+
+    def test_old_token_is_deleted_and_other_settings_kept(self):
+        config.save_config({"github_token": "github_pat_OLD", "memory": "6G"}, self.cfg)
+        self.assertTrue(github_update.forget_token())
+        saved = json.loads(self.cfg.read_text())
+        self.assertNotIn("github_token", saved)
+        self.assertEqual(saved["memory"], "6G")
+        self.assertFalse(github_update.forget_token(), "nothing left to delete")
 
     def test_update_copies_helper_files_and_remembers_the_version(self):
         routes = {f"{API}/commits/main": (200, self.commit()), f"{API}/zipball/{SHA}": (200, repo_zip())}
@@ -69,10 +72,34 @@ class GithubUpdateTests(unittest.TestCase):
         with FakeWorker({f"{API}/commits/main": (200, self.commit())}):
             self.assertTrue(github_update.check()["up_to_date"])
 
-    def test_bad_token_says_so(self):
-        config.save_config({"github_token": "nope"}, self.cfg)
-        with FakeWorker({f"{API}/commits/main": (401, b"{}")}):
-            self.assertIn("didn't accept the token", github_update.check()["error"])
+    def test_starting_mc_helper_deletes_the_old_token(self):
+        """Right after updating to this version (it restarts), the token is gone from config.json."""
+        import logbuf
+        import mods_api
+        import packs
+        import server
+
+        class Stop(Exception):
+            pass
+
+        def stop(*a, **k):
+            raise Stop()
+        config.save_config({"github_token": "github_pat_OLD", "memory": "6G"}, self.cfg)
+        with mock.patch.object(logbuf, "configure", lambda *a: None), \
+                mock.patch.object(mods_api, "restore_queue", lambda: 0), \
+                mock.patch.object(packs, "migrate_legacy", lambda *a: None), \
+                mock.patch.object(server, "make_server", stop):
+            with self.assertRaises(Stop):
+                server.main()
+        saved = json.loads(self.cfg.read_text())
+        self.assertNotIn("github_token", saved)
+        self.assertEqual(saved["memory"], "6G")
+
+    def test_refused_says_check_it_is_public(self):
+        with FakeWorker({f"{API}/commits/main": (404, b'{"message": "Not Found"}')}):
+            r = github_update.check()
+        self.assertIn("still public", r["error"])
+        self.assertNotIn("token", r["error"])
 
 
 if __name__ == "__main__":

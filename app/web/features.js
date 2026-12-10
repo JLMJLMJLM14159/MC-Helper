@@ -1536,16 +1536,7 @@ async function checkGithub() {
   let r;
   try { r = await call('POST', '/api/update/check'); } catch (e) { box.replaceChildren(el('span', { class: 'fit-note' }, e.message)); return; }
   if (r.error) {
-    const input = el('input', { type: 'password', placeholder: 'GitHub token (read-only)', autocomplete: 'off', style: 'min-width: 0; flex: 1;' });
-    const save = el('button', {}, 'Save token');
-    save.addEventListener('click', async () => {
-      try { await call('POST', '/api/update/token', { token: input.value }); checkGithub(); } catch (e) { box.append(el('div', { class: 'fit-note' }, e.message)); }
-    });
-    box.replaceChildren(el('div', { class: 'fit-note warn', style: 'margin-bottom: 6px;' }, r.error),
-      r.private ? el('div', { class: 'row' }, input, save) : '',
-      r.private ? el('div', { class: 'muted', style: 'font-size: 12px; margin-top: 4px;' },
-        'Make one on GitHub: Settings → Developer settings → Fine-grained tokens, for just this repository, '
-        + 'with "Contents: Read-only". It\'s kept only on this PC.') : '');
+    box.replaceChildren(el('div', { class: 'fit-note warn' }, r.error));
     return;
   }
   const l = r.latest;

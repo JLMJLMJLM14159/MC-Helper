@@ -1,7 +1,7 @@
 """Update MC Helper straight from its GitHub repository.
 
-A public repository needs nothing. A private one needs a read-only GitHub token, pasted
-once in Settings and kept only in this PC's config.json (never shared or updated over).
+The repository is public, so no GitHub token is needed (or sent). A token saved by an
+older version (while the repository was private) is deleted: see forget_token().
 The installed version is the commit it came from, kept in app/VERSION."""
 import json
 import tempfile
@@ -22,11 +22,17 @@ def repo() -> str:
 
 
 def _headers() -> dict:
-    h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-    token = (config.load_config().get("github_token") or "").strip()
-    if token:
-        h["Authorization"] = f"Bearer {token}"
-    return h
+    return {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+def forget_token() -> bool:
+    """Delete the GitHub token an older version kept in config.json (not needed any more)."""
+    cfg = config.load_config()
+    if "github_token" not in cfg:
+        return False
+    del cfg["github_token"]
+    config.save_config(cfg)
+    return True
 
 
 def _call(url: str, timeout: float = 60):
@@ -37,12 +43,9 @@ def _call(url: str, timeout: float = 60):
 
 
 def _refused(status: int) -> str:
-    has_token = bool((config.load_config().get("github_token") or "").strip())
-    if status in (401, 403) and has_token:
-        return "GitHub didn't accept the token — check it can read this repository (or paste a new one)."
     if status in (401, 403, 404):
-        return ("The repository is private, so GitHub won't give it out. Make it public on GitHub, "
-                "or paste a read-only GitHub token below.")
+        return ("GitHub won't give out the repository — is it still public? "
+                "(\"or from a zip…\" works either way.)")
     return f"GitHub answered HTTP {status}"
 
 

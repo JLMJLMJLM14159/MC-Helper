@@ -94,8 +94,7 @@ SWITCHES = ("mojang_relay", "minimize_on_launch", "direct")  # on/off settings k
 
 def _settings() -> dict:
     cfg = config.load_config()
-    return dict({"parallel": relay.parallel(), "has_github_token": bool(cfg.get("github_token")),
-                 "search_source": "curseforge" if cfg.get("search_source") == "curseforge" else "modrinth"},
+    return dict({"parallel": relay.parallel(), "search_source": "curseforge" if cfg.get("search_source") == "curseforge" else "modrinth"},
                 **{k: bool(cfg.get(k)) for k in SWITCHES})
 
 
@@ -460,18 +459,6 @@ def post_update_github(query, body):
     return 200, dict(r, restarting=bool(RESTART_HOOK))
 
 
-@api("POST", "/api/update/token")
-def post_update_token(query, body):
-    """Save (or clear) the read-only GitHub token, only in this PC's config.json."""
-    cfg = config.load_config()
-    token = str(body.get("token") or "").strip()
-    if token and (len(token) > 300 or any(c.isspace() for c in token)):
-        return 400, {"error": "That doesn't look like a GitHub token"}
-    cfg["github_token"] = token or None
-    config.save_config(cfg)
-    return 200, {"has_token": bool(token)}
-
-
 RESTART_HOOK: list = []
 
 
@@ -490,6 +477,12 @@ def main() -> None:
     except (ValueError, TypeError):
         pass
     logbuf.add("helper", "MC Helper started")
+    try:
+        import github_update
+        if github_update.forget_token():  # the repository is public now: no token needed
+            logbuf.add("helper", "Deleted the GitHub token (not needed: the repository is public)")
+    except Exception as e:  # noqa: BLE001  never stop MC Helper starting over this
+        logbuf.add("helper", f"Couldn't delete the old GitHub token: {e}", "error")
     import packs
     import packs_api  # noqa: F401  registers API routes
     import game  # noqa: F401  registers API routes
