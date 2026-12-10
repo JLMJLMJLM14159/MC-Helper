@@ -132,6 +132,9 @@ MANAGING A MODPACK (the Pack tab)
 MODS
 ----
 - "Turn off" a mod without deleting it (it's renamed to .jar.disabled).
+- Each mod, resource pack, shader or data pack with a newer version has its
+  own "Update" button (hover it to see the new version); Update all does them
+  all at once. Updating one by hand works even if it's pinned.
 - Tick the boxes next to several items to turn them off/on, update just those,
   or remove them together ("Select all" ticks everything).
 - Mod sets (Mods tab, next to Update all): "Save as set..." remembers which

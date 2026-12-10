@@ -905,10 +905,22 @@ async function loadMods() {
   }
 }
 
+// Update just this one (the list's "Update all" does them all).
+function updateButton(m, k) {
+  const b = el('button', { class: 'update-one primary', title: `Update to ${m.update.version_number || m.update.filename}` }, '⬆ Update');
+  b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Updating…';
+    const res = await contentAction('POST', '/api/update-all', { kind: k, files: [m.file], title: m.title });
+    if (res && res.queued) b.textContent = `Queued (#${res.position})`;
+    else if (!res) { b.disabled = false; b.textContent = '⬆ Update'; }
+  });
+  return b;
+}
+
 function installedRow(m, k) {
   const badge = m.pending ? el('span', { class: 'badge muted' }, 'Checking…')
     : m.checking && m.project_id ? el('span', { class: 'badge muted' }, 'Checking for updates…') : m.update
-    ? el('span', { class: 'badge up', title: `New: ${m.update.version_number || m.update.filename}` }, '⬆ Update available')
+    ? updateButton(m, k)
     : m.project_id ? el('span', { class: 'badge ok' }, '✓ Up to date') : el('span', { class: 'badge muted' }, 'Not from Modrinth');
   const title = el('div', { class: 'title' + (m.project_id ? ' clickable' : '') }, m.title + (m.disabled ? ' (off)' : ''));
   if (m.project_id) title.addEventListener('click', () => openDetails(m.project_id, k));

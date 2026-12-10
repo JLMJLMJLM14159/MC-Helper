@@ -179,11 +179,17 @@ const tests = {
       await page.getByText('Survival+').first().waitFor({ timeout: 3000 });
     });
   },
-  async 'lists mods with update badge and unknown mod'() {
-    await withPage(state(), async (page) => {
+  async 'lists mods with an Update button each, and unknown mod'() {
+    await withPage(state(), async (page, posts) => {
       await page.getByText('Sodium').waitFor({ timeout: 5000 });
-      await page.getByText('Update available').waitFor({ timeout: 3000 });
+      const up = page.locator('#mods li', { hasText: 'Sodium' }).getByRole('button', { name: '⬆ Update' });
+      await up.waitFor({ timeout: 3000 });
       await page.getByText('handmade.jar').waitFor({ timeout: 3000 });
+      await up.click();
+      await page.waitForTimeout(300);
+      const body = posts.find((p) => p.path === '/api/update-all').body;
+      assert.deepStrictEqual(body.files, ['sodium-1.jar'], 'only this mod');
+      assert.strictEqual(body.title, 'Sodium');
     });
   },
   async 'play posts with header'() {
@@ -922,7 +928,7 @@ const tests = {
       setState(state({ task: { seq: 2, active: true, label: 'Installing Iris', done: 1, total: 3 },
         changes: { seq: 12, recent: [[11, 'queue'], [12, 'content']] } }));
       await page.locator('#mods li', { hasText: 'Iris Shaders' }).waitFor({ timeout: 3000 });
-      assert.ok(await page.locator('#mods li', { hasText: 'Sodium' }).getByText('Update available').isVisible(),
+      assert.ok(await page.locator('#mods li', { hasText: 'Sodium' }).getByRole('button', { name: '⬆ Update' }).isVisible(),
         "Sodium keeps the update badge from the last full check");
       const btn = page.locator('#results li', { hasText: 'Iris Shaders' }).locator('.install-btn');
       await page.waitForFunction(() => document.querySelector('#results .install-btn').textContent === 'Installed', null, { timeout: 3000 });
@@ -1078,7 +1084,7 @@ const tests = {
         const row = page.locator('#mods li', { hasText: 'Sodium' });
         await row.getByText('Checking for updates…').waitFor({ timeout: 1200 });  // before Modrinth answers
         assert.strictEqual(await row.locator('img').getAttribute('src'), '/icon?u=https%3A%2F%2Fcdn.modrinth.com%2Fdata%2FAANobbMI%2Ficon.png');
-        await row.getByText('⬆ Update available').waitFor({ timeout: 4000 });  // then the real check
+        await row.getByRole('button', { name: '⬆ Update' }).waitFor({ timeout: 4000 });  // then the real check
       });
     } finally { SLOW_INSTALLED = 0; }
   },

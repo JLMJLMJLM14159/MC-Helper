@@ -520,7 +520,13 @@ def post_update_all(query, body):
         return 400, {"error": str(e)}
     files = body.get("files")
     only = sorted({str(f) for f in files}) if isinstance(files, list) else None
-    label = f"Update {len(only)} selected in {_pack_name()}" if only is not None else f"Update all in {_pack_name()}"
+    title = str(body.get("title") or "")[:80]
+    if only is not None and len(only) == 1 and title:
+        label = f"Update {title} in {_pack_name()}"
+    elif only is not None:
+        label = f"Update {len(only)} selected in {_pack_name()}"
+    else:
+        label = f"Update all in {_pack_name()}"
     return queue_job(label, "update_all", {"folder": _selected_folder(), "kind": kind, "only": only})
 
 

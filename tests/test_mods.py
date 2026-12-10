@@ -520,6 +520,18 @@ class ModsApiTests(unittest.TestCase):
         self.call("POST", "/api/update-all", body={"kind": "mod", "files": ["lithium-1.jar"]})
         self.assertEqual(sorted(x.name for x in m.iterdir()), ["a.jar", "iris-1.jar", "lithium-2.jar"])
 
+    def test_updating_one_mod_is_named_in_the_queue(self):
+        self.select_new()
+        with self.mods_api._qlock:
+            self.mods_api._running[0] = {"id": "busy"}
+            self.call("POST", "/api/update-all", body={"kind": "mod", "files": ["sodium-1.jar"], "title": "Sodium"})
+            self.call("POST", "/api/update-all", body={"kind": "mod", "files": ["a.jar", "b.jar"], "title": "A"})
+            self.call("POST", "/api/update-all", body={"kind": "mod"})
+            labels = [q["label"] for q in self.mods_api.QUEUE if q is not self.mods_api._running[0]]
+        self.mods_api._running[0] = None
+        self.call("POST", "/api/queue/clear")
+        self.assertEqual(labels, ["Update Sodium in P", "Update 2 selected in P", "Update all in P"])
+
     def test_failures_are_listed(self):
         self.select_new()
         with self.mods_api._qlock:
