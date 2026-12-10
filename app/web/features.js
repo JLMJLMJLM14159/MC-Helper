@@ -283,7 +283,7 @@ function modpackHeader(count, open, onToggle) {
   const head = el('li', { class: 'section-head' });
   const toggle = el('button', { class: 'mp-toggle', 'aria-expanded': String(!!open) },
     el('span', { class: 'caret', 'aria-hidden': 'true' }, '▸'),
-    `From the modpack · ${mp.title}${mp.version_number ? ' ' + mp.version_number : ''} 🔒`,
+    `${kind === 'mod' ? 'Mods from' : 'From'} the modpack · ${mp.title}${mp.version_number ? ' ' + mp.version_number : ''} 🔒`,
     el('span', { class: 'muted', style: 'font-weight: 400;' }, ` · ${count} ${count === 1 ? 'file' : 'files'}`));
   toggle.addEventListener('click', () => {
     const now = toggle.getAttribute('aria-expanded') !== 'true';
@@ -1116,6 +1116,7 @@ async function liveInstalled() {
       $('mods-note').textContent = merged.length ? '' : 'Nothing installed yet — browse below.';
     }
     markInstalledResults(merged);
+    loadOtherKinds(false);
   } catch (_) { /* the next change tries again */ }
   finally {
     liveBusy = false;
@@ -1325,6 +1326,52 @@ $('queue-btn').addEventListener('click', openQueue);
 
 // ---------- update badges on the tabs ----------
 // After a modpack is picked, check each content tab once for updates and show a count on it.
+// ---------- the Mods tab also lists resource packs, shaders and data packs ----------
+const OTHER_KINDS = [['resourcepack', 'Resource packs'], ['shader', 'Shaders'], ['datapack', 'Data packs']];
+let otherSeq = 0;
+// full: ask Modrinth too (updates); otherwise straight from disk, keeping the last check's update buttons.
+async function loadOtherKinds(full) {
+  const box = $('other-kinds');
+  if (kind !== 'mod' || !state.pack) { box.hidden = true; return; }
+  box.hidden = false;
+  const seq = ++otherSeq;
+  const lists = {};
+  for (const [k] of OTHER_KINDS) {
+    try {
+      const { items } = await call('GET', `/api/installed?kind=${k}&local=1`);
+      lists[k] = items.map((m) => { const f = fullCheck[`${k}/${m.file}`]; return f && f.sha1 === m.sha1 ? { ...m, ...f, locked: m.locked } : m; });
+    } catch (_) { lists[k] = null; }
+  }
+  if (seq !== otherSeq || kind !== 'mod') return;
+  drawOtherKinds(lists);
+  if (!full) return;
+  for (const [k] of OTHER_KINDS) {
+    if (!lists[k] || !lists[k].length) continue;  // nothing to check
+    try {
+      const { items } = await call('GET', `/api/installed?kind=${k}`);
+      rememberFullCheck(items, k);
+      setUpdateBadge(k, items);
+      lists[k] = items;
+    } catch (_) { /* keep what's on disk */ }
+  }
+  if (seq !== otherSeq || kind !== 'mod') return;
+  drawOtherKinds(lists);
+}
+
+function drawOtherKinds(lists) {
+  const box = $('other-kinds');
+  box.replaceChildren(...OTHER_KINDS.map(([k, label]) => {
+    const items = lists[k];
+    const tab = el('button', { class: 'link', onclick: () => selectTab(k) }, `Add ${label.toLowerCase()}…`);
+    const ul = el('ul', { class: 'other-list', 'data-kind': k },
+      el('li', { class: 'section-head' }, `${label} · ${items ? items.length : '?'} `, tab));
+    if (!items) ul.append(el('li', { class: 'muted', style: 'padding: 6px 0;' }, "Couldn't list them."));
+    else if (!items.length) ul.append(el('li', { class: 'muted', style: 'padding: 6px 0;' }, 'None yet.'));
+    else for (const m of items) ul.append(installedRow(m, k));
+    return ul;
+  }));
+}
+
 function setUpdateBadge(k, items) {
   const tab = document.querySelector(`[role=tab][data-kind="${k}"]`);
   if (!tab) return;

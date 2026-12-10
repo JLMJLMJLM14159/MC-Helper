@@ -131,6 +131,11 @@ MANAGING A MODPACK (the Pack tab)
 
 MODS
 ----
+- The Mods tab lists everything in the modpack as five separate lists: mods
+  from the modpack (click to open), mods added by you, resource packs,
+  shaders and data packs (with the world each one is in). Each has its own
+  Update and Remove buttons; "Add ..." jumps to that tab to browse for more.
+  The other tabs list only their own kind.
 - "Turn off" a mod without deleting it (it's renamed to .jar.disabled).
 - Each mod, resource pack, shader or data pack with a newer version has its
   own "Update" button (hover it to see the new version); Update all does them

@@ -35,6 +35,7 @@ async function waitForServer() {
 let PACKS = null;
 let BROWSES = [];
 const EXTRA_INSTALLED = [];
+let OTHER_INSTALLED = {};  // kind -> items (resource packs, shaders, data packs)
 let ELSEWHERE_MAKING = { active: false, error: null };
 let SHADER = { installed: true, mod: 'iris' };
 let WORLDGEN = false;
@@ -127,12 +128,13 @@ async function withPage(apiState, fn, viewport) {
     }
     if (u.pathname === '/api/installed' && u.searchParams.get('local') === '1') {
       return json({ items: u.searchParams.get('kind') === 'mod'
-        ? [{ file: 'sodium-fabric-0.6.0.jar', title: 'sodium-fabric-0.6.0.jar', project_id: null, update: null, pending: true }] : [] });
+        ? [{ file: 'sodium-fabric-0.6.0.jar', title: 'sodium-fabric-0.6.0.jar', project_id: null, update: null, pending: true }]
+        : (OTHER_INSTALLED[u.searchParams.get('kind')] || []).map((m) => ({ ...m, update: null })) });
     }
     if (u.pathname === '/api/installed') {
       if (SLOW_INSTALLED) await new Promise((r) => setTimeout(r, SLOW_INSTALLED));
       BROWSES.push({ installed: u.searchParams.get('kind') });
-      return json({ items: u.searchParams.get('kind') === 'mod' ? MODS.mods.concat(EXTRA_INSTALLED) : [] });
+      return json({ items: u.searchParams.get('kind') === 'mod' ? MODS.mods.concat(EXTRA_INSTALLED) : (OTHER_INSTALLED[u.searchParams.get('kind')] || []) });
     }
     if (u.pathname === '/api/browse') {
       BROWSES.push(Object.fromEntries(u.searchParams));
@@ -735,9 +737,9 @@ const tests = {
     MODS.mods[0].locked = true;
     try {
       await withPage(state(), async (page, posts) => {
-        await page.getByText('From the modpack · Fab Opt 1.0').waitFor({ timeout: 3000 });
-        await page.getByText('Added by you').waitFor({ timeout: 2000 });
-        await page.getByRole('button', { name: /From the modpack/ }).click();  // open the dropdown
+        await page.getByText('Mods from the modpack · Fab Opt 1.0').waitFor({ timeout: 3000 });
+        await page.getByText('Mods added by you · 1').waitFor({ timeout: 2000 });
+        await page.getByRole('button', { name: /from the modpack/i }).click();  // open the dropdown
         const locked = page.locator('#mods li', { hasText: 'Sodium' });
         assert.strictEqual(await locked.getByRole('button', { name: 'Remove' }).count(), 0, 'no Remove on modpack mods');
         assert.ok(await locked.getByText('🔒').isVisible());
@@ -967,12 +969,46 @@ const tests = {
       assert.ok(posts.some((p) => p.path === '/api/queue/resume'));
     });
   },
+  async 'Mods tab: five lists (modpack mods, your mods, resource packs, shaders, data packs)'() {
+    MODPACK_INFO = { linked: true, title: 'Fab Opt', version_id: 'fo-1', version_number: '1.0', project_id: 'fo', can_update: true, files: 1 };
+    MODS.mods[0].locked = true;
+    OTHER_INSTALLED = {
+      resourcepack: [{ file: 'faithful.zip', title: 'Faithful 32x', project_id: 'FA', version_number: '1.1', sha1: 'f1',
+        update: { version_number: '1.2', filename: 'faithful-2.zip' } }],
+      datapack: [{ file: 'terralith.zip', title: 'Terralith', project_id: 'TE', version_number: '2.5', sha1: 't1', update: null, world: 'My World' }],
+    };
+    try {
+      await withPage(state(), async (page, posts) => {
+        await page.getByRole('button', { name: /Mods from the modpack · Fab Opt/ }).waitFor({ timeout: 3000 });
+        await page.getByText('Mods added by you · 1').waitFor({ timeout: 3000 });
+        const rp = page.locator('#other-kinds ul[data-kind="resourcepack"]');
+        await rp.getByText('Resource packs · 1').waitFor({ timeout: 3000 });
+        await page.locator('#other-kinds ul[data-kind="shader"]').getByText('Shaders · 0').waitFor({ timeout: 3000 });
+        assert.ok(await page.locator('#other-kinds ul[data-kind="shader"]').getByText('None yet.').isVisible());
+        const dp = page.locator('#other-kinds ul[data-kind="datapack"]');
+        await dp.getByText('Data packs · 1').waitFor({ timeout: 3000 });
+        assert.ok(await dp.getByText('in world "My World"', { exact: false }).isVisible());
+        // the full check gives the resource pack its own Update button
+        await rp.getByRole('button', { name: '⬆ Update' }).click();
+        await page.waitForTimeout(300);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/update-all').body, { kind: 'resourcepack', files: ['faithful.zip'], title: 'Faithful 32x' });
+        await dp.getByRole('button', { name: 'Remove' }).click();
+        await page.waitForTimeout(300);
+        assert.deepStrictEqual(posts.find((p) => p.path === '/api/remove').body, { kind: 'datapack', file: 'terralith.zip', world: 'My World' });
+        assert.strictEqual(await rp.locator('input.tick').count(), 0, 'no tick boxes in the other lists');
+        // "Add shaders…" goes to the Shaders tab, which lists only shaders
+        await page.getByRole('button', { name: 'Add shaders…' }).click();
+        await page.waitForFunction(() => document.querySelector('[role=tab][data-kind=shader]').getAttribute('aria-selected') === 'true', null, { timeout: 2000 });
+        assert.ok(await page.locator('#other-kinds').isHidden());
+      });
+    } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; OTHER_INSTALLED = {}; }
+  },
   async 'modpack mods are a collapsed dropdown, remembered per pack'() {
     MODPACK_INFO = { linked: true, title: 'Fab Opt', version_id: 'fo-1', version_number: '1.0', project_id: 'fo', can_update: true, files: 1 };
     MODS.mods[0].locked = true;
     try {
       await withPage(state(), async (page) => {
-        const toggle = page.getByRole('button', { name: /From the modpack/ });
+        const toggle = page.getByRole('button', { name: /from the modpack/i });
         await toggle.waitFor({ timeout: 3000 });
         assert.strictEqual(await toggle.getAttribute('aria-expanded'), 'false');
         assert.ok(await page.getByText('1 file', { exact: false }).first().isVisible(), 'shows how many');
@@ -982,7 +1018,7 @@ const tests = {
         assert.ok(await page.locator('#mods li', { hasText: 'Sodium' }).isVisible());
         assert.strictEqual(await toggle.getAttribute('aria-expanded'), 'true');
         await page.reload();
-        await page.getByRole('button', { name: /From the modpack/ }).waitFor({ timeout: 3000 });
+        await page.getByRole('button', { name: /from the modpack/i }).waitFor({ timeout: 3000 });
         await page.locator('#mods li', { hasText: 'Sodium' }).waitFor({ timeout: 3000 });  // stayed open
       });
     } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; }
