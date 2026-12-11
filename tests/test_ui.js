@@ -969,37 +969,19 @@ const tests = {
       assert.ok(posts.some((p) => p.path === '/api/queue/resume'));
     });
   },
-  async 'Mods tab: five lists (modpack mods, your mods, resource packs, shaders, data packs)'() {
+  async 'Mods tab lists only mods (from the modpack, added by you); resource packs stay on their own tab'() {
     MODPACK_INFO = { linked: true, title: 'Fab Opt', version_id: 'fo-1', version_number: '1.0', project_id: 'fo', can_update: true, files: 1 };
     MODS.mods[0].locked = true;
-    OTHER_INSTALLED = {
-      resourcepack: [{ file: 'faithful.zip', title: 'Faithful 32x', project_id: 'FA', version_number: '1.1', sha1: 'f1',
-        update: { version_number: '1.2', filename: 'faithful-2.zip' } }],
-      datapack: [{ file: 'terralith.zip', title: 'Terralith', project_id: 'TE', version_number: '2.5', sha1: 't1', update: null, world: 'My World' }],
-    };
+    OTHER_INSTALLED = { resourcepack: [{ file: 'faithful.zip', title: 'Faithful 32x', project_id: 'FA', version_number: '1.1', sha1: 'f1', update: null }] };
     try {
-      await withPage(state(), async (page, posts) => {
+      await withPage(state(), async (page) => {
         await page.getByRole('button', { name: /Mods from the modpack · Fab Opt/ }).waitFor({ timeout: 3000 });
         await page.getByText('Mods added by you · 1').waitFor({ timeout: 3000 });
-        const rp = page.locator('#other-kinds ul[data-kind="resourcepack"]');
-        await rp.getByText('Resource packs · 1').waitFor({ timeout: 3000 });
-        await page.locator('#other-kinds ul[data-kind="shader"]').getByText('Shaders · 0').waitFor({ timeout: 3000 });
-        assert.ok(await page.locator('#other-kinds ul[data-kind="shader"]').getByText('None yet.').isVisible());
-        const dp = page.locator('#other-kinds ul[data-kind="datapack"]');
-        await dp.getByText('Data packs · 1').waitFor({ timeout: 3000 });
-        assert.ok(await dp.getByText('in world "My World"', { exact: false }).isVisible());
-        // the full check gives the resource pack its own Update button
-        await rp.getByRole('button', { name: '⬆ Update' }).click();
-        await page.waitForTimeout(300);
-        assert.deepStrictEqual(posts.find((p) => p.path === '/api/update-all').body, { kind: 'resourcepack', files: ['faithful.zip'], title: 'Faithful 32x' });
-        await dp.getByRole('button', { name: 'Remove' }).click();
-        await page.waitForTimeout(300);
-        assert.deepStrictEqual(posts.find((p) => p.path === '/api/remove').body, { kind: 'datapack', file: 'terralith.zip', world: 'My World' });
-        assert.strictEqual(await rp.locator('input.tick').count(), 0, 'no tick boxes in the other lists');
-        // "Add shaders…" goes to the Shaders tab, which lists only shaders
-        await page.getByRole('button', { name: 'Add shaders…' }).click();
-        await page.waitForFunction(() => document.querySelector('[role=tab][data-kind=shader]').getAttribute('aria-selected') === 'true', null, { timeout: 2000 });
-        assert.ok(await page.locator('#other-kinds').isHidden());
+        await page.waitForTimeout(500);
+        assert.strictEqual(await page.getByText('Faithful 32x').count(), 0, 'no resource packs on the Mods tab');
+        assert.strictEqual(await page.getByText(/^(Resource packs|Shaders|Data packs) ·/).count(), 0, 'no other lists');
+        await page.getByRole('tab', { name: 'Resource packs' }).click();
+        await page.locator('#mods li', { hasText: 'Faithful 32x' }).waitFor({ timeout: 3000 });
       });
     } finally { MODPACK_INFO = { linked: false }; delete MODS.mods[0].locked; OTHER_INSTALLED = {}; }
   },

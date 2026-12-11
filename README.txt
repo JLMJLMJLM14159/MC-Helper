@@ -131,11 +131,9 @@ MANAGING A MODPACK (the Pack tab)
 
 MODS
 ----
-- The Mods tab lists everything in the modpack as five separate lists: mods
-  from the modpack (click to open), mods added by you, resource packs,
-  shaders and data packs (with the world each one is in). Each has its own
-  Update and Remove buttons; "Add ..." jumps to that tab to browse for more.
-  The other tabs list only their own kind.
+- The Mods tab has two lists: mods from the modpack (click to open) and mods
+  added by you, each with a count. Resource packs, shaders and data packs are
+  on their own tabs.
 - "Add a file..." (next to Update all): pick a file on your PC and MC Helper
   looks inside to see what it is, then copies it into mods, resourcepacks,
   shaderpacks or new-world-datapacks. It says no (and why) if it's none of
