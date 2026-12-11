@@ -1358,9 +1358,13 @@ const tests = {
       await pick('faithful.zip');
       await page.getByText("✓ Added faithful.zip — it's a resource pack, so it went into resource packs.").waitFor({ timeout: 3000 });
       assert.deepStrictEqual(sent[0], { name: 'faithful.zip', size: 12 });
+      const colour = () => page.locator('#add-file-note').evaluate((n) => getComputedStyle(n).color);
+      const ok = await page.evaluate(() => { const b = document.createElement('span'); b.className = 'badge ok'; document.body.append(b); const c = getComputedStyle(b).color; b.remove(); return c; });
+      assert.strictEqual(await colour(), ok, 'success is green (like "✓ Up to date")');
       answer = { status: 400, body: { error: "stuff.zip isn't a mod, resource pack, shader or data pack — nothing inside says what it is" } };
       await pick('stuff.zip');
       await page.getByText("✗ stuff.zip isn't a mod, resource pack, shader or data pack").waitFor({ timeout: 3000 });
+      assert.notStrictEqual(await colour(), ok, 'a refusal is not green');
     });
   },
   async 'errors are shown'() {
